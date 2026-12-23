@@ -195,6 +195,17 @@ function play(c) {
   document.activeElement?.blur(); initAudio(); playing = true; document.body.classList.remove('menu'); $('roomCode').textContent = c;
   me.place(startSlot(Math.floor(Math.random() * 6))); me.score = 0; ui(); net.join(c);
 }
+// Tilbage til startskærmen. De andre spiller videre, og banekoden står klar, hvis man vil ind igen.
+function leave() {
+  playing = false; net.leave(); release(); cam.id = null;
+  Object.assign(race, { phase: 'lobby', fins: [], racers: new Set(), deadline: 0, sent: false });
+  me.gate = Infinity; me.score = 0; me.place({ x: 0, y: 1, z: -4.7 }); ui();
+  clearTimeout(bigT); $('big').textContent = ''; $('pop').replaceChildren();
+  $('code').value = code; code = ''; history.replaceState(null, '', location.pathname + location.search);
+  $('create').textContent = 'Lav en ny bane'; delete $('create').dataset.join; $('menuError').textContent = '';
+  document.body.classList.add('menu');
+}
+$('leave').addEventListener('click', leave);
 addEventListener('hashchange', () => { if (hash().length === 5 && hash() !== code) location.reload(); });
 $('start').addEventListener('click', () => { $('start').blur(); initAudio(); if (net.isHost) hostStart(); else net.send({ t: 'want' }); });
 $('share').addEventListener('click', async () => {

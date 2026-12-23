@@ -11,6 +11,7 @@ export class Net {
     addEventListener('pagehide', () => this.peer?.destroy());
   }
   join(code) { this.code = code; this.tries = 0; this.attempt(); }
+  leave() { this.reset(); }
   reset() {
     this.gen++; clearTimeout(this.timer); clearTimeout(this.again);
     for (const p of this.info.keys()) this.cb.left(p);

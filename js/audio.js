@@ -1,4 +1,4 @@
-// Al lyd laves i browseren: effekter, publikum og musik. Ingen lydfiler.
+// Musik og effekter laves i browseren. Publikum er rigtige optagelser fra sounds/.
 let ctx, out, fx, tunes, muted = false, musicOn = true, lively = false, inHall = false, mumble = null, crowd = null, lastCheer = -9;
 let onState = () => {};
 export const soundRunning = () => ctx?.state === 'running';
@@ -13,13 +13,13 @@ export function initAudio() {
   fx = ctx.createGain(); fx.connect(out);
   tunes = ctx.createGain(); tunes.gain.value = musicOn ? MUSIC_VOL : 0; tunes.connect(out);
   startMusic();
-  makeCrowd().then((c) => { crowd = c; murmur(); }).catch(() => { /* spillet virker også uden publikumslyd */ });
+  loadCrowd().then((c) => { crowd = c; murmur(); }).catch(() => { /* spillet virker også uden publikumslyd */ });
   document.addEventListener('visibilitychange', () => (document.hidden ? ctx.suspend() : ctx.resume()));
 }
 export function toggleMute() { muted = !muted; if (out) out.gain.value = muted ? 0 : 0.55; return muted; }
 export function setMusic(on) { musicOn = on; if (tunes) tunes.gain.setTargetAtTime(on ? MUSIC_VOL : 0, ctx.currentTime, 0.08); }
 export function setLively(on) { lively = on; }              // trampolinmusik under løb, ellers elevatormusik
-export function setHall(on) { inHall = on; if (mumble) mumble.gain.setTargetAtTime(on ? 0.1 : 0, ctx.currentTime, 0.3); }   // publikumsmumlen kun inde i banen
+export function setHall(on) { inHall = on; if (mumble) mumble.gain.setTargetAtTime(on ? MURMUR : 0, ctx.currentTime, 0.3); }   // publikumsmumlen kun inde i banen
 
 function tone(type, f0, f1, dur, vol, delay = 0) { if (ctx) note(ctx, fx, type, f0, f1, ctx.currentTime + delay, dur, vol); }
 function note(c, dest, type, f0, f1, t, dur, vol) {
@@ -59,59 +59,39 @@ export function pointSound(c, dest, t, pts, combo = 1) {
   for (let i = 0; i < 5 + 9 * big; i++) { const p = f([24, 28, 31, 36][i % 4]); note(c, dest, 'sine', p, p * 1.01, end + i * 0.04, 0.16, 0.045 * (1 - i / 18)); }
 }
 
-/* ---------- Publikum ---------- */
+/* ---------- Publikum: rigtige optagelser, se sounds/CREDITS.md ---------- */
+const CLIPS = ['roar', 'rise', 'chant', 'gasp', 'applause', 'hurray', 'murmur'], MURMUR = 0.4;
+async function loadCrowd() {
+  const got = await Promise.allSettled(CLIPS.map(async (n) => {
+    const r = await fetch(new URL(`../sounds/${n}.m4a`, import.meta.url)); if (!r.ok) throw new Error(`${n}: ${r.status}`);
+    return [n, await ctx.decodeAudioData(await r.arrayBuffer())];
+  }));
+  return Object.fromEntries(got.filter((g) => g.status === 'fulfilled').map((g) => g.value));
+}
+let turn = 0, voices = [];
 export function cheer(power = 0.6) {
   if (!crowd || ctx.currentTime - lastCheer < 0.45) return;
-  lastCheer = ctx.currentTime;
-  playCrowd(crowd.cheers[Math.floor(Math.random() * crowd.cheers.length)], 0.5 + 0.9 * Math.min(1, power));
+  lastCheer = ctx.currentTime; const p = Math.min(1, power);
+  fadeOld();
+  play(['roar', 'rise'][turn++ % 2], 0.45 + 0.55 * p, -0.25);
+  if (p > 0.3) play('applause', 0.25 + 0.35 * p, 0.45, 0.12);
+  if (p > 0.55) play('hurray', 0.25 * p, -0.5, 0.05);
+  if (p > 0.95) play('chant', 0.7, 0.1, 1.1);
 }
-export function gasp() { if (crowd) playCrowd(crowd.gasp, 0.6); }
-function playCrowd(buffer, vol) {
-  const s = ctx.createBufferSource(), g = ctx.createGain(); s.buffer = buffer; s.playbackRate.value = 0.95 + Math.random() * 0.1;
-  g.gain.value = vol; s.connect(g).connect(fx); s.start();
+export function gasp() { fadeOld(); play('gasp', 0.75, 0); }
+// Det forrige brøl tones ned, så mange tricks i træk ikke bliver til støj
+function fadeOld() { for (const g of voices) g.gain.setTargetAtTime(0, ctx.currentTime + 0.1, 0.35); voices = []; }
+function play(name, vol, pan, delay = 0) {
+  const b = crowd?.[name]; if (!b) return;
+  const s = ctx.createBufferSource(), g = ctx.createGain(); s.buffer = b; s.playbackRate.value = 0.96 + Math.random() * 0.08; g.gain.value = vol; s.connect(g);
+  if (ctx.createStereoPanner) { const q = ctx.createStereoPanner(); q.pan.value = pan; g.connect(q).connect(fx); } else g.connect(fx);
+  s.start(ctx.currentTime + delay); voices.push(g);
 }
 function murmur() {
-  const s = ctx.createBufferSource(), g = ctx.createGain(); s.buffer = crowd.murmur; s.loop = true; g.gain.value = inHall ? 0.1 : 0; mumble = g; s.connect(g).connect(fx); s.start();
+  if (!crowd.murmur) return;
+  const s = ctx.createBufferSource(); mumble = ctx.createGain(); s.buffer = crowd.murmur; s.loop = true; mumble.gain.value = inHall ? MURMUR : 0; s.connect(mumble).connect(fx); s.start();
 }
-const rnd = (a, b) => a + Math.random() * (b - a);
 function noise(c, sec) { const b = c.createBuffer(1, Math.ceil(c.sampleRate * sec), c.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; return b; }
-
-// Et kor af stemmer gennem vokalfiltre, sus fra mængden og klap
-export function renderCrowd({ dur, voices, from, to, formants, claps, hiss }) {
-  const rate = 32000, c = new OfflineAudioContext(2, rate * dur, rate), master = c.createGain(); master.connect(c.destination);
-  const vowel = c.createGain(); vowel.gain.value = 1;
-  for (const [f, q, v] of formants) { const b = c.createBiquadFilter(), g = c.createGain(); b.type = 'bandpass'; b.frequency.value = f; b.Q.value = q; g.gain.value = v; vowel.connect(b).connect(g).connect(master); }
-  for (let i = 0; i < voices; i++) {
-    const o = c.createOscillator(), g = c.createGain(), p = c.createStereoPanner(), t = rnd(0, 0.22), len = rnd(0.55, 0.95) * (dur - t - 0.1), base = Math.random() < 0.5 ? rnd(0.75, 1.1) : rnd(1.4, 2.1);
-    o.type = 'sawtooth'; o.frequency.setValueAtTime(from * base, t); o.frequency.linearRampToValueAtTime(to * base * rnd(0.92, 1.1), t + len * 0.3); o.frequency.linearRampToValueAtTime(to * base * 0.8, t + len);
-    const lfo = c.createOscillator(), depth = c.createGain(); lfo.frequency.value = rnd(4.5, 7.5); depth.gain.value = base * rnd(4, 11); lfo.connect(depth).connect(o.frequency); lfo.start(); 
-    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(rnd(0.05, 0.12), t + rnd(0.06, 0.18)); g.gain.setTargetAtTime(0, t + len * 0.5, len * 0.17);
-    p.pan.value = rnd(-0.9, 0.9); o.connect(g).connect(p).connect(vowel); o.start(t); o.stop(dur);
-  }
-  const n = noise(c, dur), s = c.createBufferSource(), sg = c.createGain(), sf = c.createBiquadFilter(); s.buffer = n; sf.type = 'bandpass'; sf.frequency.value = 1500; sf.Q.value = 0.6;
-  sg.gain.setValueAtTime(0, 0); sg.gain.linearRampToValueAtTime(hiss, 0.2); sg.gain.setTargetAtTime(0, dur * 0.4, dur * 0.17); s.connect(sf).connect(sg).connect(master); s.start();
-  for (let i = 0; i < claps; i++) {
-    const t = rnd(0.12, dur - 0.15) ** 1, k = c.createBufferSource(), g = c.createGain(), f = c.createBiquadFilter(), p = c.createStereoPanner(); k.buffer = n;
-    f.type = 'bandpass'; f.frequency.value = rnd(1000, 2400); f.Q.value = 1.4; p.pan.value = rnd(-1, 1);
-    const v = rnd(0.1, 0.32) * (1 - t / dur); g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.0005, t + 0.05); k.connect(f).connect(g).connect(p).connect(master); k.start(t, rnd(0, dur - 0.2), 0.06);
-  }
-  return c.startRendering().then((b) => normalize(b, 0.75));
-}
-function normalize(b, peak) {
-  let m = 0; for (let ch = 0; ch < b.numberOfChannels; ch++) for (const v of b.getChannelData(ch)) m = Math.max(m, Math.abs(v));
-  for (let ch = 0; ch < b.numberOfChannels; ch++) { const d = b.getChannelData(ch); for (let i = 0; i < d.length; i++) d[i] *= peak / (m || 1); }
-  return b;
-}
-const YEAH = { dur: 2.4, voices: 26, from: 210, to: 330, formants: [[750, 5, 1], [1250, 6, 0.7], [2700, 7, 0.35]], claps: 110, hiss: 0.09 };
-const OOH = { dur: 1.5, voices: 22, from: 260, to: 170, formants: [[420, 5, 1], [820, 6, 0.6], [2400, 8, 0.12]], claps: 0, hiss: 0.04 };
-async function makeCrowd() {
-  const [a, b, c, gasp] = await Promise.all([renderCrowd(YEAH), renderCrowd({ ...YEAH, from: 240, to: 390, voices: 30 }), renderCrowd({ ...YEAH, dur: 2.9, claps: 170 }), renderCrowd(OOH)]);
-  // Mumlen: blødt sus, der krydsfader i enderne, så løkken ikke klikker
-  const len = 5, sr = ctx.sampleRate, m = ctx.createBuffer(1, sr * len, sr), d = m.getChannelData(0), fade = sr * 0.5, raw = new Float32Array(d.length + fade); let lo = 0, hi = 0;
-  for (let i = 0; i < raw.length; i++) { const w = Math.random() * 2 - 1; lo += (w - lo) * 0.09; hi += (lo - hi) * 0.02; raw[i] = (lo - hi) * (0.8 + 0.2 * Math.sin(i / sr * 5)); }
-  for (let i = 0; i < d.length; i++) d[i] = i < fade ? raw[i] * Math.sqrt(i / fade) + raw[d.length + i] * Math.sqrt(1 - i / fade) : raw[i];
-  return { cheers: [a, b, c], gasp, murmur: normalize(m, 0.6) };
-}
 
 /* ---------- Musik: 16 takter hoppende trampolinpop, 132 bpm ---------- */
 const MUSIC_VOL = 0.5, ELEVATOR_GAIN = 3.2, RACE_GAIN = 2, S16 = 60 / 132 / 4;

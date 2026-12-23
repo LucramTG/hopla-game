@@ -2,7 +2,7 @@ import { Player, emptyInput, LIVES, HP } from './player.js';
 import { Avatar, PALETTE, LOOK_KEYS, cleanLook } from './avatar.js';
 import { buildScene, DENTS } from './scene.js';
 import { surface, startSlot, finishSlot, FINISH, HALL } from './world.js';
-import { Flock } from './flock.js';
+import { Flock, ME } from './flock.js';
 import { Net } from './net.js';
 import { N, J } from './body.js';
 import { initAudio, toggleMute, setMusic, setLively, setHall, soundRunning, watchSound, cheer, gasp, sfx } from './audio.js';
@@ -10,13 +10,13 @@ import { initAudio, toggleMute, setMusic, setLively, setHall, soundRunning, watc
 const $ = (id) => document.getElementById(id), el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('hopla-' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('hopla-' + k, JSON.stringify(v)); } catch { /* privat browsing */ } } };
 const sec = (ms) => (ms / 1000).toFixed(1), nth = (n) => n + (n > 10 && n < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'), num = (n) => Math.round(n).toLocaleString('en-US');
-const LETTERS = 'ABCDEFGHJKLMNPRSTUVXYZ', DT = 1 / 120, COUNT_MS = 3600;
+const LETTERS = 'ABCDEFGHJKLMNPRSTUVXYZ', DT = 1 / 120, COUNT_MS = 3600, RIDE = 10;
 
 let look = cleanLook(store.get('look', [0, 0, Math.floor(Math.random() * 6), 0])), name = store.get('name', ''), code = '', playing = false;
 await Promise.allSettled(['96px Bungee', '500 16px Rubik', '700 52px Rubik'].map((f) => document.fonts.load(f, 'MÅL!')));
 // skew retter uret ind efter værten, så alle ser dyrene samme sted
 let skew = 0; const clock = () => (Date.now() + skew) / 1000;
-const flock = new Flock((i, v, top) => { sfx.creature(top); net.send({ t: 'poke', i, v: v.map((n) => Math.round(n * 100) / 100) }); });
+const flock = new Flock((i, v, top) => { sfx.creature(top); net.send({ t: 'poke', i, v: v.map((n) => Math.round(n * 100) / 100) }); }, rode);
 const view = buildScene($('view'), flock);
 const input = emptyInput(), idle = emptyInput(), remotes = new Map(), track = new Map();
 const me = new Player(onPlayer);
@@ -31,6 +31,8 @@ const net = new Net({
   hello: () => ({ name, look, score: me.score }),
   ready(snap) {
     if (Number.isFinite(snap?.clock)) skew = snap.clock - Date.now();
+    if (Array.isArray(snap?.rides)) for (const r of snap.rides) if (Array.isArray(r) && remotes.has(r[1])) otherRode(r[1], r[0], true);
+    if (me.ride) net.send({ t: 'ride', i: flock.list.indexOf(me.ride.c), on: true });
     if (snap && snap.phase !== 'lobby') {
       race.fins = Array.isArray(snap.fins) ? snap.fins : [];
       if (snap.phase === 'count' || snap.phase === 'race') begin(Number(snap.wait) || 0, snap.fins, Array.isArray(snap.outs) ? snap.outs : []);
@@ -38,17 +40,18 @@ const net = new Net({
     } else if (race.phase === 'count' || race.phase === 'race') { race.phase = 'lobby'; me.gate = Infinity; revive(); say('The connection changed. Start a new race'); }
     ui();
   },
-  snapshot: () => ({ phase: race.phase, wait: race.t0 - performance.now(), fins: race.fins, outs: race.outs, clock: Date.now() + skew }),
+  snapshot: () => ({ phase: race.phase, wait: race.t0 - performance.now(), fins: race.fins, outs: race.outs, clock: Date.now() + skew, rides: flock.list.flatMap((c, i) => (c.rider === null ? [] : [[i, c.rider === ME ? net.pid : c.rider]])) }),
   joined(pid, info) {
     info.look = cleanLook(info.look);
     remotes.set(pid, { info, buf: [], av: new Avatar(view.scene, info.name, info.look), seen: false }); remotes.get(pid).av.group.visible = false;
     if (net.isHost && (race.phase === 'count' || race.phase === 'race')) race.racers.add(pid);
     if (net.online) say(`${info.name} joined`); ui();
   },
-  left(pid) { const r = remotes.get(pid); if (!r) return; r.av.dispose(); remotes.delete(pid); race.racers.delete(pid); ui(); },
+  left(pid) { const r = remotes.get(pid); if (!r) return; flock.drop(pid); r.av.dispose(); remotes.delete(pid); race.racers.delete(pid); ui(); },
   state(pid, j) { const r = remotes.get(pid); if (!r) return; r.buf.push({ t: performance.now(), j }); if (r.buf.length > 30) r.buf.shift(); },
   msg(pid, m) {
     if (m.t === 'poke') { if (flock.poke(m.i, m.v) && net.isHost) net.relay({ t: 'poke', i: m.i, v: m.v }, pid); return; }
+    if (m.t === 'ride') { const who = net.isHost ? pid : m.pid ?? 0; if (remotes.has(who)) otherRode(who, m.i, !!m.on); if (net.isHost) net.relay({ t: 'ride', i: m.i, on: !!m.on, pid }, pid); return; }
     if (net.isHost) {
       if (m.t === 'want') hostStart();
       else if (m.t === 'fin') hostFinish(pid, Number(m.time));
@@ -112,11 +115,25 @@ function finished(f) {
   ui();
 }
 function endRace() { if (race.phase !== 'race') return; race.phase = 'done'; me.gate = Infinity; revive(); ui(); }
+// Man er steget op på et dyr eller hoppet af det
+const ANIMAL = { hval: 'unicorn whale', kanin: 'jelly bunny', bigris: 'bee pig', kattefisk: 'catfish', kyklop: 'squid monster', drage: 'rainbow dragon' };
+function rode(i, on, before) {
+  net.send({ t: 'ride', i, on }); if (!on || !playing) return;
+  const animal = ANIMAL[flock.list[i].name], owner = remotes.get(before); sfx.creature(true); if (owner) hurray(0.6);
+  say(document.body.classList.contains('touch') ? 'Back flip: up. Front flip: down. Jump: hop off' : 'V: up. F: down. Space: jump off');
+  say(owner ? `You stole ${owner.info.name}'s ${animal}!` : `You are riding a ${animal}!`);
+}
+function otherRode(pid, i, on) {
+  if (!on) return flock.release(i, pid);
+  if (flock.setRider(i, pid) !== ME) return;
+  me.startRagdoll(false); say(`${remotes.get(pid)?.info.name ?? 'Someone'} stole your ${ANIMAL[flock.list[i].name]}!`);
+}
 function addScore(n) { me.score += n; net.send({ t: 'score', score: me.score }); }
 
 function onPlayer(type, d) {
   if (!playing) return;
   if (type === 'bounce') sfx.bounce(d.power, d.perfect);
+  else if (type === 'tired') say('Your creature got tired!');
   else if (type === 'crash') { sfx.crash(); if (d.crash) gasp(); }
   else if (type === 'hurt') { pop(`Ouch! ${d.dmg} damage`); health(); $('hit').classList.remove('on'); void $('hit').offsetWidth; $('hit').classList.add('on'); }
   else if (type === 'life') lostLife(d.lives);
@@ -284,7 +301,7 @@ function remoteUpdate(r, now) {
   const a = b[0], c = b[1] ?? a, k = c.t > a.t ? Math.min(1, Math.max(0, (t - a.t) / (c.t - a.t))) : 1;
   const jump = Math.abs(a.j[2] - c.j[2]) > 5;
   for (let i = 0; i < tmp.length; i++) tmp[i] = jump ? c.j[i] : a.j[i] + (c.j[i] - a.j[i]) * k;
-  r.z = (tmp[J.hipL * 3 + 2] + tmp[J.hipR * 3 + 2]) / 2; r.pos = { x: (tmp[J.hipL * 3] + tmp[J.hipR * 3]) / 2, y: tmp[J.hipL * 3 + 1] - 0.92, z: r.z }; r.av.update(tmp); r.av.group.visible = true;
+  r.z = (tmp[J.hipL * 3 + 2] + tmp[J.hipR * 3 + 2]) / 2; r.pos = { x: (tmp[J.hipL * 3] + tmp[J.hipR * 3]) / 2, y: tmp[J.hipL * 3 + 1] - 0.92, z: r.z }; r.yaw = Math.atan2(tmp[J.hipR * 3 + 2] - tmp[J.hipL * 3 + 2], tmp[J.hipL * 3] - tmp[J.hipR * 3]); r.av.update(tmp); r.av.group.visible = true;
 }
 function dent(j) {
   let lo = 0; for (let i = 1; i < N; i++) if (j[i * 3 + 1] < j[lo * 3 + 1]) lo = i;
@@ -302,7 +319,7 @@ function step(now, dt) {
   if (playing) readInput();
   else { inp = idle; idle.jump = true; if (me.mode === 'contact') idle.jumpAt = me.t; idle.flip = me.vel.y > 10 && me.airT < 0.3 ? (Math.floor(me.t / 4) % 2 ? 1 : -1) : 0; }
   acc = Math.min(acc + dt, 0.1);
-  flock.update(clock(), dt);
+  flock.update(clock(), dt); me.rideMax = race.phase === 'race' ? RIDE : Infinity;
   while (acc >= DT) { me.step(DT, inp); if (playing) flock.touch(me, inp); acc -= DT; }
   if (race.phase === 'race' && !race.sent && !me.out && !restart && me.pos.z >= FINISH) { race.sent = true; const time = now - race.t0; if (net.isHost) hostFinish(net.pid, time); else net.send({ t: 'fin', time }); }
 }
@@ -327,13 +344,15 @@ function frame(now) {
   const dt = Math.min(0.1, Math.max(0, (now - last) / 1000)); last = now;
   step(now, dt); avatar.update(me.j); dentList.length = 0; dent(me.j);
   for (const r of remotes.values()) { remoteUpdate(r, now); if (r.av.group.visible) dent(r.av.j); }
+  for (const c of flock.list) { const r = c.rider !== null && c.rider !== ME && remotes.get(c.rider); if (r?.pos) flock.carry(c, { x: r.pos.x, y: r.pos.y + 0.92, z: r.pos.z }, r.yaw, dt); }
   view.crowd.update(now / 1000, dt); view.setDents(dentList); view.barrier.visible = me.gate < 9; camera(dt, now); view.creatures.update(flock.t, view.camera);
   if (playing) {
     if (now - sendT > 48) { sendT = now; net.sendState(me.j); }
     if (now - boardT > 200) { boardT = now; board(); }
     const f = mine(); $('race').hidden = race.phase === 'lobby';
     $('clock').textContent = sec(f ? f.time : race.phase === 'race' ? now - race.t0 : 0);
-    $('turbo').classList.toggle('on', me.turbo > 0); $('turbo').querySelector('b').style.transform = `scaleX(${Math.min(1, Math.max(0, me.turbo) / 4)})`;
+    const tired = me.ride && me.rideMax < 99, bar = tired ? 1 - me.ride.t / me.rideMax : me.turbo / 4;
+    $('turbo').classList.toggle('on', bar > 0); $('turbo').querySelector('span').textContent = tired ? 'Ride' : 'Turbo'; $('turbo').querySelector('b').style.transform = `scaleX(${Math.min(1, Math.max(0, bar))})`;
   }
   view.render(me.pos.z);
 }

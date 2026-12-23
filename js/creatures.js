@@ -1,7 +1,7 @@
 import * as THREE from '../vendor/three.min.js';
-import { flight, linkLag, linkSize, LINKS } from './flock.js';
+import { flight, linkSize, LINKS } from './flock.js';
 
-// Fantasidyr, der flyver rundt i hallen. Man kan hoppe på dem og skubbe til dem.
+// Fantasidyr, der flyver rundt i hallen. Man kan ride på dem og skubbe til dem.
 // Alle dyr ser mod +z. Hver del er én samlet geometri med farver i hjørnerne.
 const tone = new THREE.Color();
 function merge(parts) {
@@ -61,7 +61,7 @@ export function buildCreatures(scene, flock) {
   const kinds = Object.fromEntries(Object.entries({ ...KINDS, drage: DRAGON }).map(([n, k]) => [n, { ...k, geo: Object.fromEntries(['body', 'wing', 'tail', 'legs'].filter((p) => k[p]).map((p) => [p, merge(k[p])])) }]));
   const link = merge([ball(0.5, '#ffffff'), cone(0.16, 0.45, '#ffffff', 0, 0.6, 0)]), linkMat = new THREE.MeshStandardMaterial({ roughness: 0.55 });
   const make = (path) => {
-    const k = kinds[path.name], g = new THREE.Group(), c = { name: path.name, path, k, g, beat: Math.random() * 9 };
+    const k = kinds[path.name], g = new THREE.Group(), c = { name: path.name, path, k, g, beat: Math.random() * 9, face: new THREE.Quaternion(), y: path.p.y, climb: 0 };
     c.body = piece(k.geo.body, g);
     if (k.wing) { c.wings = [1, -1].map((s) => { const w = piece(k.geo.wing, g, [k.at[0] * s, k.at[1], k.at[2]]); w.scale.x = s; return w; }); }
     if (k.tail) c.tail = piece(k.geo.tail, g, k.end); if (k.legs) c.legs = piece(k.geo.legs, g, k.hip);
@@ -74,12 +74,19 @@ export function buildCreatures(scene, flock) {
   const list = flock.list.map(make);
 
   const next = new THREE.Vector3(), o = new THREE.Object3D(), shrink = (at, camera) => Math.min(1, Math.max(0.001, (at.distanceTo(camera.position) - 2.5) / 2));
+  let prevT = 0;
   return {
     list,
     update(t, camera) {
+      const dt = Math.min(0.1, Math.max(0.001, t - prevT)); prevT = t;
       for (const c of list) {
         const { k, g, path } = c, b = t + c.beat, { off, hit } = path;
-        g.position.copy(path.p); flight(path, t + 0.15, next).add(off); g.lookAt(next); g.rotateZ(Math.sin(b * 0.9) * 0.15 + Math.sin(t * 13) * hit * 0.5);
+        // Snuden peger dit, dyret er på vej: hvor rytteren styrer hen, hjem eller langs ruten
+        g.position.copy(path.p); c.climb += ((path.p.y - c.y) / dt - c.climb) * 0.15; c.y = path.p.y;
+        if (path.rider !== null) next.set(Math.sin(path.yaw), Math.max(-0.22, Math.min(0.22, c.climb * 0.04)), Math.cos(path.yaw)).add(path.p);
+        else if (Math.hypot(off.x, off.y, off.z) > 6) next.copy(path.p).sub(off);
+        else flight(path, t + 0.15, next).add(off);
+        o.position.copy(path.p); o.scale.setScalar(1); o.lookAt(next); c.face.slerp(o.quaternion, 1 - Math.exp(-10 * dt)); g.quaternion.copy(c.face); g.rotateZ(Math.sin(b * 0.9) * 0.15 + Math.sin(t * 13) * hit * 0.5);
         // Et dyr lige foran kameraet krymper væk, så det ikke dækker for banen
         const near = shrink(g.position, camera), q = Math.sin(t * 22) * hit * 0.22; g.scale.set(1 + q, 1 - q, 1 + q).multiplyScalar(k.size * near);
         if (c.wings) { const f = Math.sin(b * k.flap) * 0.65 + 0.2; c.wings[0].rotation.z = f; c.wings[1].rotation.z = -f; }
@@ -88,7 +95,7 @@ export function buildCreatures(scene, flock) {
         if (k.pulse) { const q = Math.sin(b * 3) * 0.09; c.body.scale.set(1 + q, 1 - q, 1 + q); }
         if (!c.links) continue;
         for (let i = 0; i < LINKS; i++) {                   // kroppen følger hovedets spor
-          o.position.copy(path.links[i]); flight(path, t - linkLag(i) + 0.1, next).add(off); o.lookAt(next);
+          o.position.copy(path.links[i]); o.lookAt(next.copy(i ? path.links[i - 1] : path.p));
           o.scale.setScalar(linkSize(i) * shrink(o.position, camera)); o.updateMatrix(); c.links.setMatrixAt(i, o.matrix);
         }
         c.links.instanceMatrix.needsUpdate = true;

@@ -16,6 +16,7 @@ export class Player {
     this.mode = 'air'; this.yaw = 0; this.t = 0; this.phase = 0; this.run = 0;
     this.pose = [...POSES.stand]; this.grounded = 0; this.combo = 0; this.score = 0; this.best = 0;
     this.last = ''; this.groundT = 0; this.blend = 0; this.takeoff = 0; this.jumpUsed = -9;
+    this.ride = null; this.rideMax = Infinity;   // rideMax: sekunder, før et dyr bliver træt
     this.turbo = 0; this.gate = Infinity;        // gate: startbommens z, Infinity = åben
     this.j = new Float32Array(N * 3); this.from = new Float32Array(N * 3); this.prev = new Float32Array(N * 3);
     this.heal(); this.resetSpin(); this.build(0);
@@ -35,6 +36,7 @@ export class Player {
   // På maven eller ryggen er kroppens laveste punkt op til 0,85 m over "fødderne" (pos.y)
   low() { return Math.cos(this.side) > 0.8 ? 0.85 * Math.abs(Math.sin(this.flip)) : 0; }
   place(p) {
+    this.dismount();
     Object.assign(this.pos, p); this.vel = { x: 0, y: 0, z: 0 }; this.mode = 'air'; this.yaw = 0;
     this.blend = this.turbo = this.combo = 0; this.last = ''; this.dent = 0; this.resetSpin(); this.build(0);
   }
@@ -45,6 +47,7 @@ export class Player {
     if (inp.rag && this.mode !== 'ragdoll') { inp.rag = false; this.startRagdoll(false); }
     inp.rag = false;
     if (this.mode === 'ragdoll') { this.ragdoll(dt, inp); return; }
+    if (this.mode === 'ride') { this.riding(dt, inp); return; }
     const { pos, vel } = this, air = this.mode === 'air';
     const foam = !air && surface(pos.x, pos.z).type === 'foam';
     if (this.turbo > 0) this.turbo -= dt;
@@ -184,6 +187,25 @@ export class Player {
     this.land('foam', vin); this.takeoff = this.pos.y;
     this.vel.y = inp.jump ? clamp(vin + 1.5, 10.5, 15) : clamp(vin * 0.85, 7, 12); this.on('bounce', { power: this.vel.y / VMAX });
   }
+  // ride = { c, seat, fly(vel, dt), release() }, se flock.js
+  mount(ride) {
+    this.dismount(); this.ride = ride; Object.assign(ride, { t: 0, since: this.t, from: { ...this.pos } });
+    this.mode = 'ride'; this.resetSpin(); this.dent = 0; this.vel.y = 0;
+  }
+  dismount() { const r = this.ride; if (!r) return false; this.ride = null; this.mode = 'air'; this.takeoff = this.best = this.pos.y; this.airT = this.groundT = 0; r.release(); return true; }
+  riding(dt, inp) {
+    const { pos, vel, ride } = this, p = ride.c.p; ride.t += dt;
+    vel.x = toward(vel.x, inp.mx * 9, 18 * dt); vel.z = toward(vel.z, inp.mz * 9, 18 * dt); vel.y = toward(vel.y, -inp.flip * 6.5, 24 * dt);
+    if (Math.hypot(inp.mx, inp.mz) > 0.15) { const a = Math.atan2(inp.mx, inp.mz) - this.yaw; this.yaw += Math.atan2(Math.sin(a), Math.cos(a)) * Math.min(1, dt * 6); }
+    ride.fly(vel, dt);
+    const k = Math.min(1, ride.t / 0.35), w = k * k * (3 - 2 * k), goal = { x: p.x, y: p.y + ride.seat - 0.92, z: p.z };
+    for (const a of ['x', 'y', 'z']) pos[a] = ride.from[a] + (goal[a] - ride.from[a]) * w;
+    const e = 1 - Math.exp(-13 * dt); for (let i = 0; i < 7; i++) this.pose[i] += (POSES.ride[i] - this.pose[i]) * e;
+    this.run *= 1 - e; this.grounded *= 1 - e; this.build(dt);
+    // Et nyt tryk på hop: spring af
+    if (inp.jumpAt > ride.since && inp.jumpAt !== this.jumpUsed) { this.jumpUsed = inp.jumpAt; this.dismount(); vel.y = 9.5; this.on('bounce', { power: 0.6 }); }
+    else if (ride.t > this.rideMax) { this.dismount(); vel.y = 6; this.on('tired'); }
+  }
   dollVel() { const a = J.hipL * 3, d = (k) => (this.j[a + k] - this.prev[a + k]) * 120; return { x: d(0), y: d(1), z: d(2) }; }
   settle(dt) { const k = Math.exp(-16 * dt); this.flip = this.rest + (this.flip - this.rest) * k; this.side *= k; }
 
@@ -228,6 +250,7 @@ export class Player {
   }
 
   startRagdoll(crash) {
+    this.dismount();
     const { j, prev, pos, vel } = this, dt = 1 / 120;
     const cy = Math.cos(this.yaw), sy = Math.sin(this.yaw), kick = crash ? 0.6 : 1;
     // vinkelhastighed i verden: salto om kroppens tværakse, sidelæns om fremad, skrue om lodret

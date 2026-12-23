@@ -6,7 +6,7 @@ const TAU = Math.PI * 2, R = 0.28, CONTACT = 0.3, STEP_UP = 0.3;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const toward = (v, t, d) => (v < t ? Math.min(t, v + d) : Math.max(t, v - d));
 
-export const emptyInput = () => ({ mx: 0, mz: 0, jump: false, jumpAt: -9, flip: 0, twist: 0, side: 0, tuck: false, star: false, belly: false, rag: false });
+export const emptyInput = () => ({ mx: 0, mz: 0, jump: false, jumpAt: -9, flip: 0, twist: 0, side: 0, tuck: false, star: false, belly: false, back: false, rag: false });
 
 export class Player {
   // on(navn, data): 'bounce' | 'hurt' | 'life' | 'trick' | 'crash' | 'wall' | 'foam'
@@ -30,8 +30,8 @@ export class Player {
     if (this.out && this.mode !== 'ragdoll') this.startRagdoll(true);
     this.on('life', { lives: this.lives });
   }
-  // På maven er kroppens laveste punkt op til 0,85 m over "fødderne" (pos.y)
-  low() { return Math.cos(this.side) > 0.8 ? 0.85 * Math.max(0, Math.sin(this.flip)) : 0; }
+  // På maven eller ryggen er kroppens laveste punkt op til 0,85 m over "fødderne" (pos.y)
+  low() { return Math.cos(this.side) > 0.8 ? 0.85 * Math.abs(Math.sin(this.flip)) : 0; }
   place(p) {
     Object.assign(this.pos, p); this.vel = { x: 0, y: 0, z: 0 }; this.mode = 'air'; this.yaw = 0;
     this.blend = this.turbo = this.combo = 0; this.last = ''; this.dent = 0; this.resetSpin(); this.build(0);
@@ -86,13 +86,14 @@ export class Player {
     this.best = Math.max(this.best, pos.y);
     // Rotation: slip knappen, og kroppen retter sig selv op ved næste hele omgang
     const fast = inp.tuck ? 1.45 : inp.star ? 0.7 : 1;
+    const lay = inp.belly ? 1 : inp.back ? -1 : 0;
     if (inp.flip) this.rest = 0;
-    if (!inp.flip && (inp.belly || this.rest)) {          // drej ned på maven, eller op at stå igen efter en mavelanding
-      const base = inp.belly ? Math.PI / 2 : 0, goal = base + TAU * Math.round((this.flip - base) / TAU);
+    if (!inp.flip && (lay || this.rest)) {                // drej ned på mave eller ryg, eller op at stå igen bagefter
+      const base = lay * Math.PI / 2, goal = base + TAU * Math.round((this.flip - base) / TAU);
       this.wf = toward(this.wf, clamp((goal - this.flip) * 9, -9, 9), 70 * dt); this.flip += this.wf * dt;
     } else this.wf = this.spin('flip', this.wf, inp.flip * 7.6 * fast, dt, TAU, 1.3);
     this.ws = this.spin('side', this.ws, inp.side * 7 * fast, dt, TAU, 1.3);
-    this.wt = this.spin('twist', this.wt, inp.twist * 10, dt, inp.belly ? TAU : Math.PI, 0.7);
+    this.wt = this.spin('twist', this.wt, inp.twist * 10, dt, lay ? TAU : Math.PI, 0.7);
     if (inp.star) this.starT += dt;
     if (inp.tuck) this.tuckT += dt;
     const s = surface(pos.x, pos.z);
@@ -137,16 +138,16 @@ export class Player {
     const flips = Math.floor((Math.abs(this.flip) + 0.9) / TAU), sides = Math.floor((Math.abs(this.side) + 0.9) / TAU);
     const halves = Math.floor((Math.abs(this.twist) + 0.6) / Math.PI);
     const upright = Math.cos(this.flip) * Math.cos(this.side), hard = type === 'pad';
-    const front = this.flip - TAU * Math.round((this.flip - Math.PI / 2) / TAU) - Math.PI / 2;
-    const belly = Math.abs(front) < 0.6 && Math.cos(this.side) > 0.8 && Math.cos(this.twist) > 0.6;
-    if (type !== 'foam' && ((upright < 0.5 && !belly) || (belly && hard))) {
+    const flat = Math.cos(this.side) > 0.8 && Math.cos(this.twist) > 0.6 ? Math.sin(this.flip) : 0;
+    const belly = flat > 0.825, back = flat < -0.825, lying = belly || back;
+    if (type !== 'foam' && ((upright < 0.5 && !lying) || (lying && hard))) {
       this.combo = 0; this.last = ''; this.startRagdoll(true);
       this.hurt((8 + vin * 1.8) * (hard ? 1.7 : 1)); return false;          // skumgraven er altid blød
     }
     if (hard && vin > 13) { this.hurt((vin - 13) * 7 + 5); if (this.out) return false; }
-    const name = trickName(this.flip > 0 ? flips : -flips, sides, halves, this.starT > 0.35, flips + sides > 0 && this.tuckT > 0.3, belly);
+    const name = trickName(this.flip > 0 ? flips : -flips, sides, halves, this.starT > 0.35, flips + sides > 0 && this.tuckT > 0.3, belly ? 'mavelanding' : back ? 'ryglanding' : '');
     if (name) {
-      let pts = Math.round(100 * flips ** 1.4 + 120 * sides ** 1.4 + 40 * halves ** 1.2) + (this.starT > 0.35 ? 50 : 0) + (belly ? 60 : 0);
+      let pts = Math.round(100 * flips ** 1.4 + 120 * sides ** 1.4 + 40 * halves ** 1.2) + (this.starT > 0.35 ? 50 : 0) + (lying ? 60 : 0);
       const clean = upright > 0.95; if (clean) pts += 25;
       if (name === this.last) pts = Math.round(pts / 2); else this.combo = Math.min(8, this.combo + 1);
       this.last = name; pts *= this.combo; this.score += pts;
@@ -156,7 +157,7 @@ export class Player {
     this.yaw += this.twist;
     const keep = (a) => a - Math.round(a / TAU) * TAU;
     const f = keep(this.flip), s = keep(this.side);
-    this.resetSpin(); this.flip = f; this.side = s; this.rest = belly && type !== 'foam' ? Math.PI / 2 : 0;
+    this.resetSpin(); this.flip = f; this.side = s; this.rest = lying && type !== 'foam' ? Math.sign(flat) * Math.PI / 2 : 0;
     return true;
   }
 
@@ -190,7 +191,7 @@ export class Player {
   animate(dt, inp, moving) {
     const speed = Math.hypot(this.vel.x, this.vel.z), g = this.mode === 'ground';
     let want = POSES.stand, rate = 14;
-    if (this.mode !== 'ground' && (this.rest || (inp.belly && !inp.flip))) { want = POSES.belly; rate = 13; }
+    if (this.mode !== 'ground' && (this.rest || ((inp.belly || inp.back) && !inp.flip))) { want = (this.rest || (inp.belly ? 1 : -1)) > 0 ? POSES.belly : POSES.back; rate = 13; }
     else if (this.mode === 'contact') { want = this.ct < CONTACT * 0.6 ? POSES.crouch : POSES.stand; rate = 18; }
     else if (!g) {
       if (inp.tuck) want = POSES.tuck;
@@ -294,7 +295,7 @@ export class Player {
 }
 
 const COUNT = ['', '', 'dobbelt ', 'tredobbelt ', 'firdobbelt ', 'femdobbelt '];
-export function trickName(flips, sides, halves, star, tuck, belly) {
+export function trickName(flips, sides, halves, star, tuck, lying) {
   const parts = [], n = Math.abs(flips);
   if (n) parts.push((COUNT[n] ?? `${n}x `) + (flips > 0 ? 'forlæns salto' : 'baglæns salto'));
   if (sides) parts.push((COUNT[sides] ?? `${sides}x `) + 'sidelæns salto');
@@ -303,7 +304,7 @@ export function trickName(flips, sides, halves, star, tuck, belly) {
     else parts.push(halves === 1 ? 'halv skrue' : halves === 2 ? 'hel skrue' : `${String(halves / 2).replace('.', ',')} skrue`);
   }
   if (star) parts.push('stjerne');
-  if (belly) parts.push('mavelanding');
+  if (lying) parts.push(lying);
   if (!parts.length) return '';
   const s = parts.length > 1 ? parts.slice(0, -1).join(', ') + ' med ' + parts.at(-1) : parts[0];
   return s[0].toUpperCase() + s.slice(1) + (tuck ? ' (sammenrullet)' : '');

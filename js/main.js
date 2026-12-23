@@ -4,7 +4,7 @@ import { buildScene, DENTS } from './scene.js';
 import { surface, startSlot, FINISH, HALL } from './world.js';
 import { Net } from './net.js';
 import { N, J } from './body.js';
-import { initAudio, toggleMute, setMusic, setLively, setHall, cheer, gasp, sfx } from './audio.js';
+import { initAudio, toggleMute, setMusic, setLively, setHall, soundRunning, watchSound, cheer, gasp, sfx } from './audio.js';
 
 const $ = (id) => document.getElementById(id), el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('hopla-' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('hopla-' + k, JSON.stringify(v)); } catch { /* privat browsing */ } } };
@@ -161,7 +161,7 @@ function board() {
 }
 
 /* ---------- Styring ---------- */
-const keys = new Set(), touch = { x: 0, y: 0, flip: 0, twist: 0, side: 0, tuck: false, star: false, belly: false, jump: false };
+const keys = new Set(), touch = { x: 0, y: 0, flip: 0, twist: 0, side: 0, tuck: false, star: false, belly: false, back: false, jump: false };
 const isTyping = (e) => e.target instanceof HTMLInputElement;
 const press = () => { input.jumpAt = me.t; };
 addEventListener('keydown', (e) => {
@@ -173,13 +173,19 @@ addEventListener('keydown', (e) => {
   else if (e.code === 'KeyM') say(toggleMute() ? 'Lyd fra' : 'Lyd til'); else if (e.code === 'KeyN') music(!musicOn); else if (e.code === 'KeyH') document.body.classList.toggle('nohelp');
 });
 let musicOn = store.get('music', true) !== false;
-function music(on) { musicOn = on; store.set('music', on); setMusic(on); for (const b of document.querySelectorAll('.music')) { b.textContent = `Musik: ${on ? 'til' : 'fra'}`; b.setAttribute('aria-pressed', on); } }
-for (const b of document.querySelectorAll('.music')) b.addEventListener('click', () => { b.blur(); music(!musicOn); });
-music(musicOn);
+function music(on) { musicOn = on; store.set('music', on); setMusic(on); musicLabel(); }
+function musicLabel() { for (const b of document.querySelectorAll('.music')) { b.textContent = !musicOn ? 'Musik: fra' : soundRunning() ? 'Musik: til' : 'Klik for at starte musikken'; b.classList.toggle('wait', musicOn && !soundRunning()); b.setAttribute('aria-pressed', musicOn && soundRunning()); } }
+for (const b of document.querySelectorAll('.music')) {
+  let waiting = false; b.addEventListener('pointerdown', () => { waiting = musicOn && !soundRunning(); });
+  // Det første klik starter lyden og må ikke samtidig slå musikken fra
+  b.addEventListener('click', () => { b.blur(); if (waiting) { waiting = false; initAudio(); } else music(!musicOn); });
+}
+watchSound(musicLabel); music(musicOn);
 // Browsere tillader først lyd efter et klik eller tastetryk
-for (const t of ['pointerup', 'keydown']) addEventListener(t, initAudio, { once: true });
+for (const t of ['pointerdown', 'pointerup', 'click', 'keydown', 'touchend']) addEventListener(t, initAudio, { capture: true, passive: true });
+initAudio();          // nogle browsere tillader lyd med det samme
 addEventListener('keyup', (e) => keys.delete(e.code));
-const release = () => { keys.clear(); Object.assign(touch, { x: 0, y: 0, flip: 0, twist: 0, side: 0, tuck: false, star: false, belly: false, jump: false }); };
+const release = () => { keys.clear(); Object.assign(touch, { x: 0, y: 0, flip: 0, twist: 0, side: 0, tuck: false, star: false, belly: false, back: false, jump: false }); };
 addEventListener('blur', release);
 const cam = { yaw: 0, pitch: 0.3, y: 2, z: 0, x: 0, dragT: -9 };
 function readInput() {
@@ -188,7 +194,7 @@ function readInput() {
   const s = Math.sin(cam.yaw), c = Math.cos(cam.yaw);
   input.mx = s * y - c * x; input.mz = c * y + s * x;
   input.jump = !!k('Space') || touch.jump; input.flip = k('KeyF', 'KeyI') - k('KeyV', 'KeyK') || touch.flip; input.twist = k('KeyB', 'KeyJ') - k('KeyG', 'KeyL') || touch.twist;
-  input.side = k('KeyE') - k('KeyQ') || touch.side; input.tuck = !!(k('ShiftLeft') || k('ShiftRight')) || touch.tuck; input.star = !!k('KeyC') || touch.star; input.belly = !!k('KeyX') || touch.belly;
+  input.side = k('KeyE') - k('KeyQ') || touch.side; input.tuck = !!(k('ShiftLeft') || k('ShiftRight')) || touch.tuck; input.star = !!k('KeyC') || touch.star; input.belly = !!k('KeyX') || touch.belly; input.back = !!k('KeyZ') || touch.back;
 }
 $('view').addEventListener('pointerdown', (e) => { if (!playing) return; document.activeElement?.blur?.(); cam.id = e.pointerId; cam.px = e.clientX; cam.py = e.clientY; $('view').setPointerCapture(e.pointerId); });
 $('view').addEventListener('pointermove', (e) => { if (cam.id !== e.pointerId) return; cam.yaw -= (e.clientX - cam.px) * 0.005; cam.pitch = Math.min(1.1, Math.max(-0.05, cam.pitch + (e.clientY - cam.py) * 0.004)); cam.px = e.clientX; cam.py = e.clientY; cam.dragT = performance.now(); });
@@ -236,7 +242,7 @@ function play(c) {
 }
 // Tilbage til startskærmen. De andre spiller videre, og banekoden står klar, hvis man vil ind igen.
 function leave() {
-  playing = false; setHall(false); net.leave(); release(); cam.id = null;
+  playing = false; setHall(false); initAudio(); net.leave(); release(); cam.id = null;
   Object.assign(race, { phase: 'lobby', fins: [], outs: [], racers: new Set(), deadline: 0, sent: false });
   me.gate = Infinity; me.score = 0; me.heal(); me.place({ x: 0, y: 1, z: -4.7 }); ui();
   clearTimeout(bigT); $('big').textContent = ''; $('pop').replaceChildren();

@@ -1,9 +1,13 @@
 // Al lyd laves i browseren: effekter, publikum og musik. Ingen lydfiler.
 let ctx, out, fx, tunes, muted = false, musicOn = true, lively = false, inHall = false, mumble = null, crowd = null, lastCheer = -9;
+let onState = () => {};
+export const soundRunning = () => ctx?.state === 'running';
+export function watchSound(f) { onState = f; }
+// Kan kaldes igen og igen: Chrome holder lyden stille, indtil man har klikket eller trykket på en tast
 export function initAudio() {
-  if (ctx) { ctx.resume(); return; }
+  if (ctx) { if (ctx.state !== 'running' && !document.hidden) ctx.resume().catch(() => {}); return; }
   const AC = window.AudioContext ?? window.webkitAudioContext; if (!AC) return;
-  ctx = new AC();
+  ctx = new AC(); ctx.addEventListener('statechange', () => onState());
   const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 5; comp.connect(ctx.destination);
   out = ctx.createGain(); out.gain.value = muted ? 0 : 0.55; out.connect(comp);
   fx = ctx.createGain(); fx.connect(out);
@@ -59,7 +63,7 @@ export function pointSound(c, dest, t, pts, combo = 1) {
 export function cheer(power = 0.6) {
   if (!crowd || ctx.currentTime - lastCheer < 0.45) return;
   lastCheer = ctx.currentTime;
-  playCrowd(crowd.cheers[Math.floor(Math.random() * crowd.cheers.length)], 0.3 + 0.7 * Math.min(1, power));
+  playCrowd(crowd.cheers[Math.floor(Math.random() * crowd.cheers.length)], 0.5 + 0.9 * Math.min(1, power));
 }
 export function gasp() { if (crowd) playCrowd(crowd.gasp, 0.6); }
 function playCrowd(buffer, vol) {
@@ -110,7 +114,7 @@ async function makeCrowd() {
 }
 
 /* ---------- Musik: 16 takter hoppende trampolinpop, 132 bpm ---------- */
-const MUSIC_VOL = 0.42, S16 = 60 / 132 / 4;
+const MUSIC_VOL = 0.5, ELEVATOR_GAIN = 3.2, RACE_GAIN = 2, S16 = 60 / 132 / 4;
 const CHORDS = [0, 9, 5, 7, 0, 9, 5, 7, 5, 7, 4, 9, 5, 7, 0, 7], MINOR = new Set([9, 4]);
 // Melodi pr. takt: [sekstendedel, halvtoner over C5]
 const LEAD = [
@@ -165,7 +169,7 @@ function startMusic() {
     if (ctx.state !== 'running') return;
     if (mode !== lively) {                                    // skift nummer med en kort overgang
       mode = lively; n = 0; next = ctx.currentTime + 0.12;
-      bus[0].gain.setTargetAtTime(mode ? 0 : 1, ctx.currentTime, 0.06); bus[1].gain.setTargetAtTime(mode ? 1 : 0, ctx.currentTime, 0.06);
+      bus[0].gain.setTargetAtTime(mode ? 0 : ELEVATOR_GAIN, ctx.currentTime, 0.06); bus[1].gain.setTargetAtTime(mode ? RACE_GAIN : 0, ctx.currentTime, 0.06);
     }
     if (next < ctx.currentTime) next = ctx.currentTime + 0.05;
     while (next < ctx.currentTime + 0.35) {

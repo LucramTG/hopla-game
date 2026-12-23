@@ -52,6 +52,7 @@ export class Avatar {
     this.feet = [[mk('foot', col.skin), J.knL, J.ftL], [mk('foot', col.skin), J.knR, J.ftR]];
     if (name) { this.label = label(name); this.group.add(this.label); }
   }
+  move(scene) { this.scene.remove(this.group); this.scene = scene; scene.add(this.group); }
   basis(obj) { M.makeBasis(X1, Y1, Z1); obj.quaternion.setFromRotationMatrix(M); }
   update(j) {
     this.j.set(j);

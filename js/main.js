@@ -1,11 +1,15 @@
 import { Player, emptyInput, LIVES, HP } from './player.js';
 import { Avatar, PALETTE, LOOK_KEYS, cleanLook } from './avatar.js';
 import { buildScene, DENTS } from './scene.js';
-import { surface, startSlot, finishSlot, FINISH, HALL } from './world.js';
+import { surface, startSlot, finishSlot, FINISH, map, useMap } from './world.js';
+import { Chase, GRAVE, GRAVE_START, SECRET, fireLevel } from './secret.js';
+import { Fire, setFireScale } from './fire.js';
+import { buildConfetti } from './confetti.js';
+import { buildGraveyard } from './graveyard.js';
 import { Flock, ME } from './flock.js';
 import { Net } from './net.js';
 import { N, J } from './body.js';
-import { initAudio, toggleMute, setMusic, setLively, setHall, soundRunning, watchSound, cheer, gasp, sfx } from './audio.js';
+import { initAudio, toggleMute, setMusic, setTune, setHall, soundRunning, watchSound, cheer, gasp, sfx } from './audio.js';
 
 const $ = (id) => document.getElementById(id), el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('hopla-' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('hopla-' + k, JSON.stringify(v)); } catch { /* privat browsing */ } } };
@@ -43,15 +47,16 @@ const net = new Net({
   snapshot: () => ({ phase: race.phase, wait: race.t0 - performance.now(), fins: race.fins, outs: race.outs, clock: Date.now() + skew, rides: flock.list.flatMap((c, i) => (c.rider === null ? [] : [[i, c.rider === ME ? net.pid : c.rider]])) }),
   joined(pid, info) {
     info.look = cleanLook(info.look);
-    remotes.set(pid, { info, buf: [], av: new Avatar(view.scene, info.name, info.look), seen: false }); remotes.get(pid).av.group.visible = false;
+    remotes.set(pid, { info, buf: [], av: new Avatar(view.scene, info.name, info.look), fire: null, burn: 0, seen: false }); remotes.get(pid).av.group.visible = false;
     if (net.isHost && (race.phase === 'count' || race.phase === 'race')) race.racers.add(pid);
     if (net.online) say(`${info.name} joined`); ui();
   },
-  left(pid) { const r = remotes.get(pid); if (!r) return; flock.drop(pid); r.av.dispose(); remotes.delete(pid); race.racers.delete(pid); ui(); },
+  left(pid) { const r = remotes.get(pid); if (!r) return; flock.drop(pid); r.av.dispose(); r.fire?.dispose(); remotes.delete(pid); race.racers.delete(pid); ui(); },
   state(pid, j) { const r = remotes.get(pid); if (!r) return; r.buf.push({ t: performance.now(), j }); if (r.buf.length > 30) r.buf.shift(); },
   msg(pid, m) {
     if (m.t === 'poke') { if (flock.poke(m.i, m.v) && net.isHost) net.relay({ t: 'poke', i: m.i, v: m.v }, pid); return; }
     if (m.t === 'ride') { const who = net.isHost ? pid : m.pid ?? 0; if (remotes.has(who)) otherRode(who, m.i, !!m.on); if (net.isHost) net.relay({ t: 'ride', i: m.i, on: !!m.on, pid }, pid); return; }
+    if (m.t === 'fire') { const who = net.isHost ? pid : m.pid ?? 0, r = remotes.get(who), n = [0, 1, 2].includes(m.n) ? m.n : 0; if (r) r.burn = n; if (net.isHost) net.relay({ t: 'fire', n, pid }, pid); return; }
     if (net.isHost) {
       if (m.t === 'want') hostStart();
       else if (m.t === 'fin') hostFinish(pid, Number(m.time));
@@ -70,7 +75,7 @@ function setScore(pid, s) {
   r.info.score = n;
 }
 // Publikum jubler, både i lyd og på tribunen
-function hurray(power) { if (!playing) return; cheer(power); view.crowd.cheer(0.45 + power * 0.8); }
+function hurray(power) { if (!playing || secret) return; cheer(power); view.crowd.cheer(0.45 + power * 0.8); }
 function hostStart() {
   if (race.phase === 'count' || race.phase === 'race') return;
   race.racers = new Set([0, ...remotes.keys()]); race.deadline = 0;
@@ -100,7 +105,7 @@ setInterval(() => {
 }, 400);
 function begin(wait, fins = [], outs = []) {
   race.phase = 'count'; race.t0 = performance.now() + wait; race.fins = [...fins]; race.outs = [...outs]; race.sent = false; race.beep = 9;
-  cancelRestart(); me.heal(); health(); me.place(startSlot(net.pid)); me.gate = -0.5; cam.yaw = 0; ui();
+  leaveSecret(); cancelRestart(); me.heal(); health(); me.place(startSlot(net.pid)); me.gate = -0.5; cam.yaw = 0; ui();
 }
 function finished(f) {
   if (!f || race.fins.some((x) => x.pid === f.pid)) return;
@@ -108,7 +113,7 @@ function finished(f) {
   if (f.pid === net.pid) {
     const bonus = f.n > 1 ? [500, 300, 200][f.place - 1] ?? 100 : 0;
     const best = store.get('best', 0); if (!best || f.time < best) store.set('best', f.time);
-    big(f.n > 1 ? `${nth(f.place)} place` : 'Finished!'); sfx.finish(); hurray(1);
+    big(f.n > 1 ? `${nth(f.place)} place` : 'Finished!'); sfx.finish(); hurray(1); confetti.fire(me.pos.x, me.pos.z);
     pop(`${sec(f.time)} seconds${!best || f.time < best ? ', new personal best' : ''}`, bonus);
     if (bonus) { addScore(bonus); sfx.points(bonus, 1, 0.65); }
   } else say(`${f.name} finished ${nth(f.place)}`);
@@ -134,16 +139,17 @@ function onPlayer(type, d) {
   if (!playing) return;
   if (type === 'bounce') sfx.bounce(d.power, d.perfect);
   else if (type === 'tired') say('Your creature got tired!');
-  else if (type === 'crash') { sfx.crash(); if (d.crash) gasp(); }
+  else if (type === 'crash') { sfx.crash(); if (d.crash && !secret) gasp(); }
   else if (type === 'hurt') { pop(`Ouch! ${d.dmg} damage`); health(); $('hit').classList.remove('on'); void $('hit').offsetWidth; $('hit').classList.add('on'); }
   else if (type === 'life') lostLife(d.lives);
-  else if (type === 'trick') { sfx.points(d.pts, d.combo); hurray(Math.min(1, 0.35 + d.pts / 500)); pop(d.name + (d.clean ? ', clean landing' : '') + (d.combo > 1 ? `, combo x${d.combo}` : ''), d.pts); net.send({ t: 'score', score: me.score }); }
+  else if (type === 'trick') { sfx.points(d.pts, d.combo); hurray(Math.min(1, 0.35 + d.pts / 500)); showTrick(d); net.send({ t: 'score', score: me.score }); streak(d.streak); }
 }
 
 let restart = 0;
 const cancelRestart = () => { clearTimeout(restart); restart = 0; };
 function lostLife(lives) {
   health();
+  if (secret) return endSecret(false);
   cancelRestart();
   if (lives) {
     big(lives === 1 ? '1 life left' : `${lives} lives left`);
@@ -166,13 +172,67 @@ function health() {
   $('life').setAttribute('aria-label', `${me.lives} lives, ${me.hp} percent health`);
 }
 
+/* ---------- Tricks i træk: ild på fødderne og den hemmelige kirkegård ---------- */
+let secret = null, grave = null, burn = 0; const fire = new Fire(view.scene), confetti = buildConfetti(view.scene), dark = $('dark');
+function streak(n) {
+  if (n === SECRET && !secret && !me.out) { startSecret(); return; }
+  if (fireLevel(n) === fireLevel(n - 1)) return;
+  const blue = fireLevel(n) === 2; sfx.fire(blue); say(blue ? `${n} tricks in a row: BLUE FIRE!` : `${n} tricks in a row: your feet are on fire!`);
+}
+const tell = (text) => { dark.firstElementChild.textContent = text; dark.classList.add('told'); };
+const later = (ms, f) => { const s = secret; setTimeout(() => { if (secret === s) f(); }, ms); };
+// Skærmen bliver sort, teksten dukker op, og imens bygges kirkegården. De andre ser en forsvinde fra banen.
+function startSecret() {
+  const j = Float32Array.from(me.j); for (let i = 1; i < j.length; i += 3) j[i] -= 60;
+  secret = { phase: 'dark', j, z: me.pos.z, lives: me.lives, hp: me.hp, chase: null, beat: 0 };
+  cancelRestart(); setTune(3); setHall(false); sfx.doom(); $('pop').replaceChildren(); $('trick').replaceChildren(); $('big').textContent = ''; dark.className = 'on';
+  later(900, () => tell('u were not supposed to come this far'));
+  later(1700, () => { grave ??= buildGraveyard(view); });
+  later(4800, () => {
+    useMap(GRAVE); me.heal(); health(); me.place(GRAVE_START); me.gate = -1; avatar.move(grave.scene); fire.move(grave.scene); document.body.classList.add('secret');
+    secret.phase = 'chase'; secret.chase = new Chase(); cam.yaw = Math.PI; cam.pitch = 0.12; setTune(2); sfx.roar(); dark.className = ''; $('chase').hidden = false;
+    later(2300, () => { big('Run!', 1300); });
+  });
+}
+function endSecret(won) {
+  if (secret?.phase !== 'chase') return;
+  secret.phase = 'end'; setTune(3); if (won) sfx.escape(); else sfx.roar();
+  later(won ? 500 : 250, () => { dark.className = 'on'; tell(won ? 'you got away... this time' : 'it got you'); });
+  later(2900, () => { leaveSecret(); me.place(startSlot(net.pid)); cam.yaw = 0; cam.pitch = 0.3; say('Back to the start!'); });
+}
+// Tilbage til hallen uden at flytte spilleren: bruges også, når et nyt løb begynder, eller man går
+function leaveSecret() {
+  if (!secret) return;
+  const { lives, hp, phase } = secret; secret = null; useMap(); dark.className = ''; $('chase').hidden = true; $('dread').style.opacity = 0; document.body.classList.remove('secret');
+  if (phase !== 'dark') { avatar.move(view.scene); fire.move(view.scene); me.lives = lives; me.hp = hp; me.out = false; health(); }
+  me.gate = race.phase === 'count' ? -0.5 : Infinity; setHall(playing); ui();
+}
+function chase(dt) {
+  const { chase: c } = secret; if (secret.phase !== 'chase') return;
+  if (c.t > 2.3) me.gate = Infinity;
+  const r = c.update(dt, me.pos.z), near = Math.min(1, Math.max(0, 1 - (c.gap - 1.5) / 11));
+  if (c.t > c.wait && (secret.beat += dt) > 0.42) { secret.beat = 0; sfx.stomp(near); secret.shake = near * 0.16; }
+  $('dread').style.opacity = near * 0.9; $('chase').firstElementChild.textContent = `It is ${Math.max(1, Math.round(c.gap))} m behind you`; $('chase').querySelector('b').style.transform = `scaleX(${near})`;
+  if (r) endSecret(r === 'won');
+}
+
 /* ---------- Visning ---------- */
 function pop(text, pts) { const e = el('div', text); if (pts) e.append(el('em', '+' + num(pts))); $('pop').prepend(e); while ($('pop').children.length > 3) $('pop').lastChild.remove(); setTimeout(() => e.remove(), 1750); }
+// Tricknavnet slår ind bogstav for bogstav, og flere point giver en vildere farve
+let trickT;
+function showTrick(d) {
+  const box = $('trick'), card = el('div', null, d.pts >= 900 ? 'epic' : d.pts >= 350 ? 'great' : ''), title = el('strong'), len = d.name.length; let i = 0;
+  title.setAttribute('aria-label', d.name); title.style.setProperty('--fit', Math.min(1, 17 / len).toFixed(3));
+  for (const word of d.name.split(' ')) { const w = el('span', null, 'word'); w.setAttribute('aria-hidden', 'true'); for (const ch of word) { const c = el('b', ch); c.style.animationDelay = `${Math.round(i++ * Math.min(26, 420 / len))}ms`; w.append(c); } title.append(w, ' '); }
+  const info = el('p'); info.append(el('em', '+' + num(d.pts))); if (d.combo > 1) info.append(el('i', `Combo x${d.combo}`)); if (d.streak > 1) info.append(el('i', `${d.streak} in a row`)); if (d.clean) info.append(el('i', 'Clean!'));
+  card.style.setProperty('--tilt', `${(Math.random() < 0.5 ? -1 : 1) * (1.5 + Math.random() * 2.5)}deg`); card.append(title, info); box.replaceChildren(card);
+  clearTimeout(trickT); trickT = setTimeout(() => card.remove(), 1900);
+}
 const say = (t) => { if (playing) pop(t); };
 let bigT; function big(t, ms = 1600) { $('big').textContent = t; clearTimeout(bigT); bigT = setTimeout(() => { $('big').textContent = ''; }, ms); }
 function ui() {
   const busy = race.phase === 'count' || race.phase === 'race', n = remotes.size + 1;
-  setLively(busy); document.body.classList.toggle('racing', race.phase !== 'lobby'); $('startBox').hidden = busy; $('start').textContent = race.phase === 'done' ? 'New race' : 'Start race';
+  if (!secret) setTune(busy ? 1 : 0); document.body.classList.toggle('racing', race.phase !== 'lobby'); $('startBox').hidden = busy; $('start').textContent = race.phase === 'done' ? 'New race' : 'Start race';
   $('startHint').textContent = n > 1 ? `${n} players ready` : 'Send the link to your friends, or race the clock alone';
   if (net.online) { $('status').textContent = n > 1 ? `${n} players on the course` : 'Online, waiting for players'; }
   $('results').hidden = race.phase !== 'done';
@@ -182,7 +242,7 @@ function results() {
   if (race.phase === 'done') $('resList').replaceChildren(...[...race.fins, ...race.outs].map((f) => { const li = el('li'); li.append(el('span', f.place ? `${f.place}.` : '–'), el('span', f.name), el('span', f.place ? `${sec(f.time)} s` : 'Out'), el('span', `${num(f.pid === net.pid ? me.score : remotes.get(f.pid)?.info.score ?? 0)} p`)); return li; }));
 }
 function board() {
-  const all = [{ pid: net.pid, name, score: me.score, z: me.pos.z, look, me: true }, ...[...remotes].map(([pid, r]) => ({ pid, name: r.info.name, score: r.info.score, z: r.z ?? -5, look: r.info.look }))];
+  const all = [{ pid: net.pid, name, score: me.score, z: secret ? secret.z : me.pos.z, look, me: true }, ...[...remotes].map(([pid, r]) => ({ pid, name: r.info.name, score: r.info.score, z: r.z ?? -5, look: r.info.look }))];
   const place = (p) => race.fins.find((f) => f.pid === p.pid)?.place ?? (isOut(p.pid) ? 999 : 99);
   if (race.phase === 'lobby') all.sort((a, b) => b.score - a.score); else all.sort((a, b) => place(a) - place(b) || b.z - a.z);
   results();
@@ -277,10 +337,10 @@ function play(c) {
 }
 // Tilbage til startskærmen. De andre spiller videre, og banekoden står klar, hvis man vil ind igen.
 function leave() {
-  playing = false; cancelRestart(); setHall(false); initAudio(); net.leave(); release(); cam.id = null;
+  leaveSecret(); playing = false; cancelRestart(); setHall(false); initAudio(); net.leave(); release(); cam.id = null;
   Object.assign(race, { phase: 'lobby', fins: [], outs: [], racers: new Set(), deadline: 0, sent: false });
   me.gate = Infinity; me.score = 0; me.heal(); me.place({ x: 0, y: 1, z: -4.7 }); ui();
-  clearTimeout(bigT); $('big').textContent = ''; $('pop').replaceChildren();
+  clearTimeout(bigT); $('big').textContent = ''; $('pop').replaceChildren(); $('trick').replaceChildren(); confetti.stop();
   $('code').value = code; code = ''; history.replaceState(null, '', location.pathname + location.search);
   $('create').textContent = 'Create a new course'; delete $('create').dataset.join; $('menuError').textContent = '';
   document.body.classList.add('menu');
@@ -306,7 +366,7 @@ function remoteUpdate(r, now) {
 function dent(j) {
   let lo = 0; for (let i = 1; i < N; i++) if (j[i * 3 + 1] < j[lo * 3 + 1]) lo = i;
   const x = lo >= 11 ? (j[33] + j[36]) / 2 : j[lo * 3], z = lo >= 11 ? (j[35] + j[38]) / 2 : j[lo * 3 + 2], s = surface(x, z), d = s.y - j[lo * 3 + 1] + 0.09;
-  if ((s.type === 'mat' || s.type === 'slope') && d > 0 && dentList.length < DENTS) dentList.push([x, s.y, z, Math.min(0.8, d)]);
+  if ((s.type === 'mat' || s.type === 'slope') && d > 0 && d < 3 && dentList.length < DENTS) dentList.push([x, s.y, z, Math.min(0.8, d)]);
 }
 let last = performance.now(), acc = 0, sendT = 0, boardT = 0;
 function step(now, dt) {
@@ -318,10 +378,12 @@ function step(now, dt) {
   let inp = input;
   if (playing) readInput();
   else { inp = idle; idle.jump = true; if (me.mode === 'contact') idle.jumpAt = me.t; idle.flip = me.vel.y > 10 && me.airT < 0.3 ? (Math.floor(me.t / 4) % 2 ? 1 : -1) : 0; }
+  if (secret && secret.phase !== 'chase') { acc = 0; return; }       // mørkt: alt står stille
   acc = Math.min(acc + dt, 0.1);
-  flock.update(clock(), dt); me.rideMax = race.phase === 'race' ? RIDE : Infinity;
-  while (acc >= DT) { me.step(DT, inp); if (playing) flock.touch(me, inp); acc -= DT; }
-  if (race.phase === 'race' && !race.sent && !me.out && !restart && me.pos.z >= FINISH) { race.sent = true; const time = now - race.t0; if (net.isHost) hostFinish(net.pid, time); else net.send({ t: 'fin', time }); }
+  if (secret) chase(dt); else flock.update(clock(), dt);
+  me.rideMax = race.phase === 'race' ? RIDE : Infinity;
+  while (acc >= DT) { me.step(DT, inp); if (playing && !secret) flock.touch(me, inp); acc -= DT; }
+  if (!secret && race.phase === 'race' && !race.sent && !me.out && !restart && me.pos.z >= FINISH) { race.sent = true; const time = now - race.t0; if (net.isHost) hostFinish(net.pid, time); else net.send({ t: 'fin', time }); }
 }
 function camera(dt, now) {
   const p = me.pos, c = view.camera, k = 1 - Math.exp(-dt * 9), ky = 1 - Math.exp(-dt * 5);
@@ -330,31 +392,37 @@ function camera(dt, now) {
     c.position.set(p.x + Math.sin(a) * 6.5 + (wide ? 1.8 : 0), 2.6 + p.y * 0.4, p.z + Math.cos(a) * 7); c.position.z = Math.max(p.z + 3, c.position.z);
     c.lookAt(p.x + (wide ? -2.2 : 0) + 0, p.y * 0.75 + (wide ? 1 : -2.4), p.z); return;
   }
-  if (cam.id == null && now - cam.dragT > 1500 && (input.mx || input.mz)) { const y = Math.atan2(Math.sin(cam.yaw), Math.cos(cam.yaw)); cam.yaw = y * Math.exp(-dt * 1.6); cam.pitch += (0.3 - cam.pitch) * (1 - Math.exp(-dt * 1.6)); }
+  const run = secret?.chase, HALL = map.area;
+  if (run && run.t < 3.4) { const k = Math.min(1, Math.max(0, (run.t - 1.9) / 1.1)); cam.yaw = Math.PI * (1 - k * k * (3 - 2 * k)); cam.pitch = 0.12 + 0.18 * k; }     // først ser man monsteret rejse sig
+  else if (cam.id == null && now - cam.dragT > 1500 && (input.mx || input.mz)) { const y = Math.atan2(Math.sin(cam.yaw), Math.cos(cam.yaw)); cam.yaw = y * Math.exp(-dt * 1.6); cam.pitch += (0.3 - cam.pitch) * (1 - Math.exp(-dt * 1.6)); }
   if (Math.abs(p.z - cam.z) > 12) cam.z = p.z, cam.x = p.x, cam.y = p.y + 1.2;
   cam.x += (p.x * 0.85 - cam.x) * k; cam.z += (p.z - cam.z) * k; cam.y += (p.y + 1.2 - cam.y) * ky;
-  const dist = 7.4 + Math.min(3, Math.max(0, p.y) * 0.25), h = Math.cos(cam.pitch) * dist;
+  let dist = 7.4 + Math.min(3, Math.max(0, p.y) * 0.25); if (run && run.t > 3) dist = Math.max(3.4, Math.min(dist, run.gap - 4.5));
+  const h = Math.cos(cam.pitch) * dist;
   const cx = Math.min(HALL.x1 - 0.5, Math.max(HALL.x0 + 0.5, cam.x - Math.sin(cam.yaw) * h)), cz = Math.min(HALL.z1 - 0.5, Math.max(HALL.z0 + 0.5, cam.z - Math.cos(cam.yaw) * h));
   cam.floor = (cam.floor ?? 0) + (surface(cx, cz).y + 0.7 - (cam.floor ?? 0)) * ky;
   c.position.set(cx, Math.min(14, Math.max(cam.floor, cam.y + 0.4 + Math.sin(cam.pitch) * dist)), cz);
+  const aside = run ? 2.4 * Math.max(0, Math.min(1, (2.9 - run.t) / 1)) : 0; c.position.x += aside;      // et skridt til siden, så man ser monsteret bag figuren
+  if (secret?.shake > 0.002) { c.position.y += Math.sin(now * 0.09) * secret.shake; secret.shake *= Math.exp(-dt * 7); }
   c.lookAt(cam.x + Math.sin(cam.yaw) * 1.5, cam.y, cam.z + Math.cos(cam.yaw) * 1.5);
 }
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, Math.max(0, (now - last) / 1000)); last = now;
   step(now, dt); avatar.update(me.j); dentList.length = 0; dent(me.j);
-  for (const r of remotes.values()) { remoteUpdate(r, now); if (r.av.group.visible) dent(r.av.j); }
+  const lit = playing ? fireLevel(me.streak) : 0; fire.update(me.j, lit, dt); if (lit !== burn) { burn = lit; net.send({ t: 'fire', n: lit }); }
+  for (const r of remotes.values()) { remoteUpdate(r, now); if (r.burn || r.fire) (r.fire ??= new Fire(view.scene)).update(r.av.j, r.burn, dt); if (r.av.group.visible) dent(r.av.j); }
   for (const c of flock.list) { const r = c.rider !== null && c.rider !== ME && remotes.get(c.rider); if (r?.pos) flock.carry(c, { x: r.pos.x, y: r.pos.y + 0.92, z: r.pos.z }, r.yaw, dt); }
-  view.crowd.update(now / 1000, dt); view.setDents(dentList); view.barrier.visible = me.gate < 9; camera(dt, now); view.creatures.update(flock.t, view.camera);
+  confetti.update(dt); view.crowd.update(now / 1000, dt); view.setDents(dentList); view.barrier.visible = me.gate < 9; camera(dt, now); view.creatures.update(flock.t, view.camera); setFireScale(view.renderer.domElement.height);
   if (playing) {
-    if (now - sendT > 48) { sendT = now; net.sendState(me.j); }
+    if (now - sendT > 48) { sendT = now; net.sendState(secret ? secret.j : me.j); }
     if (now - boardT > 200) { boardT = now; board(); }
     const f = mine(); $('race').hidden = race.phase === 'lobby';
     $('clock').textContent = sec(f ? f.time : race.phase === 'race' ? now - race.t0 : 0);
     const tired = me.ride && me.rideMax < 99, bar = tired ? 1 - me.ride.t / me.rideMax : me.turbo / 4;
     $('turbo').classList.toggle('on', bar > 0); $('turbo').querySelector('span').textContent = tired ? 'Ride' : 'Turbo'; $('turbo').querySelector('b').style.transform = `scaleX(${Math.min(1, Math.max(0, bar))})`;
   }
-  view.render(me.pos.z);
+  if (secret?.chase) { grave.update(now / 1000, me.pos.z, secret.chase); view.render(me.pos.z, grave.scene); } else view.render(me.pos.z);
 }
 requestAnimationFrame(frame);
-if (location.hostname === 'localhost') window.__hopla = { me, net, race, remotes, input, step, frame, cam, view, keys, flock };
+if (location.hostname === 'localhost') window.__hopla = { me, net, race, remotes, input, step, frame, cam, view, keys, flock, streak, confetti, showTrick, get secret() { return secret; }, get grave() { return grave; } };

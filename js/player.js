@@ -14,7 +14,7 @@ export class Player {
     this.on = on;
     this.pos = { x: 0, y: 1, z: -4.7 }; this.vel = { x: 0, y: 0, z: 0 };
     this.mode = 'air'; this.yaw = 0; this.t = 0; this.phase = 0; this.run = 0;
-    this.pose = [...POSES.stand]; this.grounded = 0; this.combo = 0; this.score = 0; this.best = 0;
+    this.pose = [...POSES.stand]; this.grounded = 0; this.combo = this.streak = 0; this.score = 0; this.best = 0;
     this.last = ''; this.groundT = 0; this.blend = 0; this.takeoff = 0; this.jumpUsed = -9;
     this.ride = null; this.rideMax = Infinity;   // rideMax: sekunder, før et dyr bliver træt
     this.turbo = 0; this.gate = Infinity;        // gate: startbommens z, Infinity = åben
@@ -38,7 +38,7 @@ export class Player {
   place(p) {
     this.dismount();
     Object.assign(this.pos, p); this.vel = { x: 0, y: 0, z: 0 }; this.mode = 'air'; this.yaw = 0;
-    this.blend = this.turbo = this.combo = 0; this.last = ''; this.dent = 0; this.resetSpin(); this.build(0);
+    this.blend = this.turbo = this.combo = this.streak = 0; this.last = ''; this.dent = 0; this.resetSpin(); this.build(0);
   }
   resetSpin() { this.flip = this.side = this.twist = this.wf = this.ws = this.wt = 0; this.starT = this.tuckT = this.airT = this.rest = 0; }
 
@@ -156,8 +156,9 @@ export class Player {
       const clean = upright > 0.95; if (clean) pts += 25;
       if (name === this.last) pts = Math.round(pts / 2); else this.combo = Math.min(8, this.combo + 1);
       this.last = name; pts *= this.combo; this.score += pts;
+      this.streak++;                                      // tricks i træk uden styrt eller pause
       this.turbo = Math.min(4, Math.max(0, this.turbo) + 0.7 + pts / this.combo / 160);
-      this.on('trick', { name, pts, combo: this.combo, clean });
+      this.on('trick', { name, pts, combo: this.combo, clean, streak: this.streak });
     }
     this.yaw += this.twist;
     const keep = (a) => a - Math.round(a / TAU) * TAU;
@@ -211,7 +212,7 @@ export class Player {
 
   ground(dt, inp, moving) {
     this.settle(dt); this.groundT += dt;
-    if (this.groundT > 1.2) { this.combo = 0; this.last = ''; }
+    if (this.groundT > 1.2) { this.combo = this.streak = 0; this.last = ''; }
     const s = surface(this.pos.x, this.pos.z);
     if (s.type === 'slope' || s.y < this.pos.y + this.low() - 0.05) { this.mode = 'air'; this.takeoff = this.pos.y; return; }
     this.pos.y = s.y - this.low();
@@ -261,7 +262,7 @@ export class Player {
       prev[i + 1] = j[i + 1] - ((crash ? 2.5 : vel.y) + (wz * rx - wx * rz) * kick) * dt;
       prev[i + 2] = j[i + 2] - (vel.z + (wx * ry - wy * rx) * kick) * dt;
     }
-    this.mode = 'ragdoll'; this.rt = 0; this.combo = 0; this.last = ''; this.acc = 0; this.rspeed = 9;
+    this.mode = 'ragdoll'; this.rt = 0; this.combo = this.streak = 0; this.last = ''; this.acc = 0; this.rspeed = 9;
     this.on('crash', { crash });
   }
   ragdoll(dt, inp) {

@@ -1,5 +1,5 @@
 // Musik og effekter laves i browseren. Publikum er rigtige optagelser fra sounds/.
-let ctx, out, fx, tunes, muted = false, musicOn = true, lively = false, inHall = false, mumble = null, crowd = null, lastCheer = -9;
+let ctx, out, fx, tunes, muted = false, musicOn = true, tune = 0, inHall = false, mumble = null, crowd = null, lastCheer = -9;
 let onState = () => {};
 export const soundRunning = () => ctx?.state === 'running';
 export function watchSound(f) { onState = f; }
@@ -18,7 +18,7 @@ export function initAudio() {
 }
 export function toggleMute() { muted = !muted; if (out) out.gain.value = muted ? 0 : 0.55; return muted; }
 export function setMusic(on) { musicOn = on; if (tunes) tunes.gain.setTargetAtTime(on ? MUSIC_VOL : 0, ctx.currentTime, 0.08); }
-export function setLively(on) { lively = on; }              // actionmusik under løb, ellers elevatormusik
+export function setTune(n) { tune = n; }                    // 0: elevatormusik, 1: actionmusik under løb, 2: jagten på kirkegården, 3: stilhed
 export function setHall(on) { inHall = on; if (mumble) mumble.gain.setTargetAtTime(on ? MURMUR : 0, ctx.currentTime, 0.3); }   // publikumsmumlen kun inde i banen
 
 function tone(type, f0, f1, dur, vol, delay = 0) { if (ctx) note(ctx, fx, type, f0, f1, ctx.currentTime + delay, dur, vol); }
@@ -33,9 +33,29 @@ export const sfx = {
   points: (pts, combo = 1, delay = 0) => { if (ctx) pointSound(ctx, fx, ctx.currentTime + delay, pts, combo); },
   crash: () => { tone('sawtooth', 220, 60, 0.35, 0.12); tone('sine', 110, 45, 0.3, 0.35); },
   creature: (top) => { tone('triangle', top ? 420 : 760, top ? 980 : 430, 0.24, 0.2); tone('sine', top ? 640 : 1150, top ? 1480 : 620, 0.2, 0.1, 0.05); },
+  fire: (blue) => { hush(blue ? 900 : 500, blue ? 5200 : 2600, 0.55, 0.3); tone('sawtooth', blue ? 220 : 130, blue ? 880 : 390, 0.4, 0.07); if (blue) tone('sine', 660, 1980, 0.5, 0.1, 0.08); },
+  // Mørket: et slag, en dyb brummen, skæve stemmer der glider opad, og et vejrtræk til sidst
+  doom: () => {
+    tone('sine', 95, 24, 2.6, 0.9); tone('square', 60, 30, 0.5, 0.12); hush(4000, 90, 1.1, 0.4);
+    for (const [f, d] of [[55, 0.3], [58.3, 0.3], [82.4, 0.5]]) tone('sawtooth', f, f * 0.94, 3.4, 0.09, d);
+    for (const f of [311, 330, 466, 494]) tone('sine', f, f * 1.5, 2.4, 0.045, 1);
+    [0.9, 1.35, 1.95, 2.4, 3].forEach((d) => { tone('sine', 72, 34, 0.24, 0.6, d); tone('sine', 62, 30, 0.22, 0.42, d + 0.17); });
+    hush(200, 6500, 1.2, 0.35, 2.9);
+  },
+  roar: () => { for (const [f, d] of [[150, 0], [141, 0.02], [97, 0.05], [203, 0.08]]) tone('sawtooth', f, f * 0.36, 1.3, 0.15, d); hush(1500, 160, 1.3, 0.55); tone('sine', 70, 28, 1.4, 0.5); },
+  stomp: (near) => { tone('sine', 70, 26, 0.26, 0.2 + near * 0.7); hush(300, 80, 0.16, 0.06 + near * 0.2); },
+  escape: () => [0, 3, 7, 12, 19].forEach((s, i) => tone('triangle', 262 * 2 ** (s / 12), 262 * 2 ** (s / 12), 0.9, 0.16, i * 0.13)),
   count: () => tone('square', 440, 440, 0.16, 0.09), go: () => tone('square', 880, 880, 0.5, 0.1),
   finish: () => [0, 4, 7, 12, 16].forEach((s, i) => tone('triangle', 523 * 2 ** (s / 12), 523 * 2 ** (s / 12), 0.35, 0.2, i * 0.11)),
 };
+
+// Et sus af støj, der glider fra én klang til en anden
+function hush(f0, f1, dur, vol, delay = 0) {
+  if (!ctx) return; const t = ctx.currentTime + delay, b = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+  b.buffer = wind ??= noise(ctx, 1.5); b.loop = true; f.type = 'bandpass'; f.Q.value = 0.9; f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + dur * 0.15); g.gain.exponentialRampToValueAtTime(0.0001, t + dur); b.connect(f).connect(g).connect(fx); b.start(t); b.stop(t + dur + 0.02);
+}
+let wind;
 
 // Pointlyd: et dybt "bum", et sug opad, en stigende klokkeløb og glimmer til sidst.
 // Flere point giver flere toner, og hver kombo løfter det hele en tone op.
@@ -154,19 +174,31 @@ export function scheduleElevator(c, dest, n, t) {
     const d = len * E16 + 0.45, oct = calm ? 0 : 1; note(c, dest, 'sine', hz(k, oct), hz(k, oct), t, d, 0.17); note(c, dest, 'sine', hz(k, oct + 2), hz(k, oct + 2), t, d * 0.3, 0.025);
   }
 }
+/* ---------- Kirkegården: hektisk jagtmusik i c-mol med skæve strygere og en klokke ---------- */
+const C16 = 60 / 152 / 4, CHASE_GAIN = 1.5, CREEP = [0, 0, 1, 0, 0, 3, 1, -1], STAB = [[12, 13, 18], [11, 12, 17], [15, 16, 21], [12, 18, 23]];
+export function scheduleChase(c, dest, n, t) {
+  hat ??= noise(c, 0.25);
+  const bar = Math.floor(n / 16) % 8, s = n % 16;
+  if (s % 2 === 0) { const f = hz(CREEP[s / 2] + (bar % 4 === 3 ? 1 : 0), -2); note(c, dest, 'sawtooth', f, f, t, 0.15, 0.17); note(c, dest, 'triangle', f, f, t, 0.17, 0.3); }   // krybende bas
+  if ([0, 3, 8, 11].includes(s)) note(c, dest, 'sine', s % 8 ? 95 : 120, 38, t, 0.24, s % 8 ? 0.45 : 0.62);                          // hjerteslag
+  if (s === 4 || s === 12 || (bar % 4 === 3 && s > 9)) { note(c, dest, 'triangle', 190, 70, t, 0.16, 0.4); const b = c.createBufferSource(), g = c.createGain(); b.buffer = hat; g.gain.setValueAtTime(0.13, t); g.gain.exponentialRampToValueAtTime(0.0005, t + 0.12); b.connect(g).connect(dest); b.start(t, 0, 0.12); }
+  if (bar >= 2 && (s === 0 || s === 6 || (bar % 2 && s === 10))) for (const k of STAB[bar % 4]) note(c, dest, 'sawtooth', hz(k), hz(k) * 0.985, t, 0.13, 0.05);     // strygere, der skærer
+  if (bar >= 4) { const f = hz(24 + (s % 2) + (bar % 2) * 3); note(c, dest, 'triangle', f, f, t, 0.09, 0.05); }                       // sitrende halvtoner
+  if (s === 0 && bar % 2 === 0) for (const [m, v] of [[1, 0.16], [2.76, 0.07], [5.4, 0.03]]) note(c, dest, 'sine', hz(0) * m, hz(0) * m * 0.998, t, 2.4, v);        // kirkeklokke
+}
 function startMusic() {
-  const bus = [0, 1].map(() => { const g = ctx.createGain(); g.gain.value = 0; g.connect(tunes); return g; });
-  let n = 0, next = ctx.currentTime + 0.1, mode = null;
+  const bus = [0, 1, 2].map(() => { const g = ctx.createGain(); g.gain.value = 0; g.connect(tunes); return g; });
+  let n = 0, next = ctx.currentTime + 0.1, mode = null; const LEVEL = [ELEVATOR_GAIN, RACE_GAIN, CHASE_GAIN], STEP = [E16, S16, C16, E16];
   setInterval(() => {
     if (ctx.state !== 'running') return;
-    if (mode !== lively) {                                    // skift nummer med en kort overgang
-      mode = lively; n = 0; next = ctx.currentTime + 0.12;
-      bus[0].gain.setTargetAtTime(mode ? 0 : ELEVATOR_GAIN, ctx.currentTime, 0.06); bus[1].gain.setTargetAtTime(mode ? RACE_GAIN : 0, ctx.currentTime, 0.06);
+    if (mode !== tune) {                                    // skift nummer med en kort overgang
+      mode = tune; n = 0; next = ctx.currentTime + 0.12;
+      bus.forEach((b, i) => b.gain.setTargetAtTime(i === mode ? LEVEL[i] : 0, ctx.currentTime, 0.06));
     }
     if (next < ctx.currentTime) next = ctx.currentTime + 0.05;
     while (next < ctx.currentTime + 0.35) {
-      if (musicOn && !muted) { if (mode) scheduleStep(ctx, bus[1], n, next); else scheduleElevator(ctx, bus[0], n, next); }
-      n++; next += mode ? S16 : E16;
+      if (musicOn && !muted) { if (mode === 0) scheduleElevator(ctx, bus[0], n, next); else if (mode === 1) scheduleStep(ctx, bus[1], n, next); else if (mode === 2) scheduleChase(ctx, bus[2], n, next); }
+      n++; next += STEP[mode];
     }
   }, 90);
 }

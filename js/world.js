@@ -51,17 +51,22 @@ const inside = (r, x, z) => x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1;
 const out = { y: 0, type: 'pad', n: UP };
 const set = (y, type, n = UP) => { out.y = y; out.type = type; out.n = n; return out; };
 
+// Den bane, fysikken slår op i. Den hemmelige kirkegård skifter den ud, se secret.js
+const RACE = { area: HALL, mats: MATS, blocks: BLOCKS, pits: PITS, slopes: SLOPES };
+export let map = RACE;
+export function useMap(m = RACE) { map = m; }
+
 // Genbruger ét resultatobjekt: læs værdierne før næste kald.
 export function surface(x, z) {
-  if (Math.abs(x) > SLOPE_X) for (const s of SLOPES) {
+  if (Math.abs(x) > SLOPE_X) for (const s of map.slopes) {
     if (z > s.z0 && z < s.z1) return set((Math.abs(x) - SLOPE_X) * SLOPE, 'slope', x > 0 ? NEG : POS);
   }
-  for (const b of BLOCKS) if (inside(b, x, z)) return set(b.y, b.mat && inside(blockMat(b), x, z) ? 'mat' : 'pad');
-  for (const p of PITS) if (inside(p, x, z)) return set(FOAM.y, 'foam');
-  for (const m of MATS) if (inside(m, x, z)) return set(0, 'mat');
+  for (const b of map.blocks) if (inside(b, x, z)) return set(b.y, b.mat && inside(blockMat(b), x, z) ? 'mat' : 'pad');
+  for (const p of map.pits) if (inside(p, x, z)) return set(FOAM.y, 'foam');
+  for (const m of map.mats) if (inside(m, x, z)) return set(0, 'mat');
   return set(0, 'pad');
 }
-export const clampX = (x, r) => Math.min(HALL.x1 - r, Math.max(HALL.x0 + r, x));
-export const clampZ = (z, r) => Math.min(HALL.z1 - r, Math.max(HALL.z0 + r, z));
+export const clampX = (x, r) => Math.min(map.area.x1 - r, Math.max(map.area.x0 + r, x));
+export const clampZ = (z, r) => Math.min(map.area.z1 - r, Math.max(map.area.z0 + r, z));
 export const finishSlot = (i) => ({ x: 7 - (i % 6) * 2.8, y: 0.8, z: FINISH + 4.5 + Math.floor(i / 6) * 1.5 });
 export const startSlot = (i) => ({ x: 7 - (i % 6) * 2.8, y: 0.6, z: -4.7 - Math.floor(i / 6) * 1.5 });

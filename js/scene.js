@@ -72,14 +72,14 @@ export function buildScene(canvas, flock) {
     geo.setAttribute('pin', new THREE.BufferAttribute(a, 1)); return geo;
   };
   const edge = (m) => (x, z) => Math.max(0, Math.min(x - m.x0, m.x1 - x, z - m.z0, m.z1 - z));
-  const addMat = (m, i) => {
+  const addMat = (m, i, clothM = clothMat, lineM = lineMat, to = scene) => {
     const w = m.x1 - m.x0, h = m.z1 - m.z0, cx = (m.x0 + m.x1) / 2, cz = (m.z0 + m.z1) / 2, y = m.y + (m.y || m.raised ? 0.02 : -0.02);
     const g = new THREE.PlaneGeometry(w, h, Math.ceil(w * 4), Math.ceil(h * 4)).rotateX(-Math.PI / 2).translate(cx, y, cz);
     const uv = g.attributes.uv; for (let k = 0; k < uv.count; k++) uv.setXY(k, uv.getX(k) * w, uv.getY(k) * h);
-    mesh(pins(g, edge(m)), clothMat, false);
-    if (i % 3 === 1) { const r = Math.min(w, h) * 0.36; mesh(pins(new THREE.RingGeometry(r - 0.09, r, 56, 1).rotateX(-Math.PI / 2).translate(cx, y + 0.012, cz), edge(m)), lineMat, false); }
+    to.add(mesh(pins(g, edge(m)), clothM, false));
+    if (i % 3 === 1) { const r = Math.min(w, h) * 0.36; to.add(mesh(pins(new THREE.RingGeometry(r - 0.09, r, 56, 1).rotateX(-Math.PI / 2).translate(cx, y + 0.012, cz), edge(m)), lineM, false)); }
   };
-  MATS.forEach(addMat); BLOCKS.filter((b) => b.mat).forEach((b, i) => addMat({ ...blockMat(b), raised: true }, i));
+  MATS.forEach((m, i) => addMat(m, i)); BLOCKS.filter((b) => b.mat).forEach((b, i) => addMat({ ...blockMat(b), raised: true }, i));
 
   // Skrå sidetrampoliner i kløften
   const slen = Math.hypot(HALL.x1 - SLOPE_X, (HALL.x1 - SLOPE_X) * SLOPE), ang = Math.atan(SLOPE);
@@ -185,7 +185,9 @@ export function buildScene(canvas, flock) {
   return {
     scene, camera, renderer, barrier, crowd, creatures,
     setDents(list) { dents.value.forEach((v, i) => (list[i] ? v.set(...list[i]) : v.set(0, -99, 0, 0))); },
-    render(focusZ) {
+    // Trampoliner til en anden scene, med samme bevægelige dug
+    addMats(to, mats, color, line) { const c = cloth({ map: weave, color, emissive: color, emissiveIntensity: 0.12 }), l = cloth({ color: line, emissive: line, emissiveIntensity: 0.5, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }); mats.forEach((m, i) => addMat(m, i, c, l, to)); },
+    render(focusZ, other) {
       // Sænk opløsningen, hvis maskinen vedvarende ikke kan følge med
       const t = performance.now(), ms = t - prevT; prevT = t;
       if (ms < 200) slow = Math.max(0, slow + (ms > 22 ? 1 : -1));
@@ -195,6 +197,7 @@ export function buildScene(canvas, flock) {
         renderer.setPixelRatio(ratio); renderer.setSize(w, h, false);
         camera.aspect = w / Math.max(1, h); camera.fov = camera.aspect < 0.8 ? 76 : 62; camera.updateProjectionMatrix();
       }
+      if (other) { renderer.render(other, camera); return; }
       const z = Math.round(focusZ); sun.position.set(5, 26, z - 4); sun.target.position.set(0, 0, z + 5);
       renderer.render(scene, camera);
     },

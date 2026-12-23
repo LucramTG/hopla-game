@@ -31,7 +31,10 @@
   <section id="room"><button id="share" title="Copy link to the course"><span id="roomCode"></span><small id="shareText">Copy link</small></button><button id="leave">Leave</button><p id="status" role="status"></p><div id="life" role="img"><span id="hearts"></span><i><b></b></i></div><button id="music" class="music" aria-pressed="true">Music: on</button></section>
   <section id="race"><strong id="clock">0.0</strong><div id="track"><i></i></div></section>
   <ol id="board" aria-label="Standings"></ol>
+  <div id="dread"></div>
+  <div id="chase" hidden><span></span><i><b></b></i></div>
   <div id="hit"></div>
+  <div id="trick" aria-live="polite"></div>
   <div id="pop" aria-live="polite"></div>
   <div id="big" aria-live="assertive"></div>
   <div id="turbo"><span>Turbo</span><i><b></b></i></div>
@@ -60,6 +63,8 @@
     </div>
   </div>
 </div>
+<div id="dark" aria-live="assertive"><p></p></div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="torn" x="-10%" y="-20%" width="120%" height="150%"><feTurbulence type="fractalNoise" baseFrequency="0.035 0.09" numOctaves="3" seed="4" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="11" xChannelSelector="R" yChannelSelector="G"/></filter></svg>
 <noscript>The game needs JavaScript.</noscript>
 <script src="vendor/peerjs.min.js"></script>
 <script type="module" src="js/main.js"></script>

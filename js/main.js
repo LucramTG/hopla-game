@@ -4,7 +4,7 @@ import { buildScene, DENTS } from './scene.js';
 import { surface, startSlot, FINISH, HALL } from './world.js';
 import { Net } from './net.js';
 import { N, J } from './body.js';
-import { initAudio, toggleMute, sfx } from './audio.js';
+import { initAudio, toggleMute, setMusic, setLively, setHall, cheer, gasp, sfx } from './audio.js';
 
 const $ = (id) => document.getElementById(id), el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('hopla-' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('hopla-' + k, JSON.stringify(v)); } catch { /* privat browsing */ } } };
@@ -55,7 +55,13 @@ const net = new Net({
     else if (m.t === 'score') setScore(m.pid ?? 0, m.score);
   },
 });
-function setScore(pid, s) { const r = remotes.get(pid); if (r) r.info.score = Number(s) || 0; }
+function setScore(pid, s) {
+  const r = remotes.get(pid); if (!r) return;
+  const n = Number(s) || 0; if (n > r.info.score) hurray(Math.abs((r.z ?? 0) - me.pos.z) < 40 ? 0.4 : 0.15);
+  r.info.score = n;
+}
+// Publikum jubler, både i lyd og på tribunen
+function hurray(power) { if (!playing) return; cheer(power); view.crowd.cheer(0.45 + power * 0.8); }
 function hostStart() {
   if (race.phase === 'count' || race.phase === 'race') return;
   race.racers = new Set([0, ...remotes.keys()]); race.deadline = 0;
@@ -93,9 +99,9 @@ function finished(f) {
   if (f.pid === net.pid) {
     const bonus = f.n > 1 ? [500, 300, 200][f.place - 1] ?? 100 : 0;
     const best = store.get('best', 0); if (!best || f.time < best) store.set('best', f.time);
-    big(f.n > 1 ? `Nr. ${f.place}` : 'I mål!'); sfx.finish();
+    big(f.n > 1 ? `Nr. ${f.place}` : 'I mål!'); sfx.finish(); hurray(1);
     pop(`${sec(f.time)} sekunder${!best || f.time < best ? ', ny personlig rekord' : ''}`, bonus);
-    if (bonus) addScore(bonus);
+    if (bonus) { addScore(bonus); sfx.points(bonus, 1, 0.65); }
   } else say(`${f.name} kom i mål som nr. ${f.place}`);
   ui();
 }
@@ -105,10 +111,10 @@ function addScore(n) { me.score += n; net.send({ t: 'score', score: me.score });
 function onPlayer(type, d) {
   if (!playing) return;
   if (type === 'bounce') sfx.bounce(d.power, d.perfect);
-  else if (type === 'crash') { sfx.crash(); }
+  else if (type === 'crash') { sfx.crash(); if (d.crash) gasp(); }
   else if (type === 'hurt') { pop(`Av! ${d.dmg} skade`); health(); $('hit').classList.remove('on'); void $('hit').offsetWidth; $('hit').classList.add('on'); }
   else if (type === 'life') lostLife(d.lives);
-  else if (type === 'trick') { sfx.trick(d.combo); pop(d.name + (d.clean ? ', ren landing' : '') + (d.combo > 1 ? `, kombo x${d.combo}` : ''), d.pts); net.send({ t: 'score', score: me.score }); }
+  else if (type === 'trick') { sfx.points(d.pts, d.combo); hurray(Math.min(1, 0.35 + d.pts / 500)); pop(d.name + (d.clean ? ', ren landing' : '') + (d.combo > 1 ? `, kombo x${d.combo}` : ''), d.pts); net.send({ t: 'score', score: me.score }); }
 }
 
 let outAt = 0;
@@ -131,7 +137,7 @@ const say = (t) => { if (playing) pop(t); };
 let bigT; function big(t, ms = 1600) { $('big').textContent = t; clearTimeout(bigT); bigT = setTimeout(() => { $('big').textContent = ''; }, ms); }
 function ui() {
   const busy = race.phase === 'count' || race.phase === 'race', n = remotes.size + 1;
-  document.body.classList.toggle('racing', race.phase !== 'lobby'); $('startBox').hidden = busy; $('start').textContent = race.phase === 'done' ? 'Nyt løb' : 'Start løb';
+  setLively(busy); document.body.classList.toggle('racing', race.phase !== 'lobby'); $('startBox').hidden = busy; $('start').textContent = race.phase === 'done' ? 'Nyt løb' : 'Start løb';
   $('startHint').textContent = n > 1 ? `${n} spillere er klar` : 'Send linket til dine venner, eller løb alene mod uret';
   if (net.online) { $('status').textContent = n > 1 ? `${n} spillere i banen` : 'Online, venter på spillere'; }
   $('results').hidden = race.phase !== 'done';
@@ -164,8 +170,14 @@ addEventListener('keydown', (e) => {
   if (e.repeat) return;
   keys.add(e.code);
   if (e.code === 'Space') press(); else if (e.code === 'KeyR') input.rag = true;
-  else if (e.code === 'KeyM') say(toggleMute() ? 'Lyd fra' : 'Lyd til'); else if (e.code === 'KeyH') document.body.classList.toggle('nohelp');
+  else if (e.code === 'KeyM') say(toggleMute() ? 'Lyd fra' : 'Lyd til'); else if (e.code === 'KeyN') music(!musicOn); else if (e.code === 'KeyH') document.body.classList.toggle('nohelp');
 });
+let musicOn = store.get('music', true) !== false;
+function music(on) { musicOn = on; store.set('music', on); setMusic(on); for (const b of document.querySelectorAll('.music')) { b.textContent = `Musik: ${on ? 'til' : 'fra'}`; b.setAttribute('aria-pressed', on); } }
+for (const b of document.querySelectorAll('.music')) b.addEventListener('click', () => { b.blur(); music(!musicOn); });
+music(musicOn);
+// Browsere tillader først lyd efter et klik eller tastetryk
+for (const t of ['pointerup', 'keydown']) addEventListener(t, initAudio, { once: true });
 addEventListener('keyup', (e) => keys.delete(e.code));
 const release = () => { keys.clear(); Object.assign(touch, { x: 0, y: 0, flip: 0, twist: 0, side: 0, tuck: false, star: false, belly: false, jump: false }); };
 addEventListener('blur', release);
@@ -219,12 +231,12 @@ $('join').addEventListener('click', () => {
 });
 function play(c) {
   name = $('name').value.trim() || 'Hopper'; store.set('name', name); code = c; history.replaceState(null, '', '#' + c);
-  document.activeElement?.blur(); initAudio(); playing = true; document.body.classList.remove('menu'); $('roomCode').textContent = c;
+  document.activeElement?.blur(); initAudio(); setHall(true); playing = true; document.body.classList.remove('menu'); $('roomCode').textContent = c;
   me.place(startSlot(Math.floor(Math.random() * 6))); me.score = 0; me.heal(); health(); ui(); net.join(c);
 }
 // Tilbage til startskærmen. De andre spiller videre, og banekoden står klar, hvis man vil ind igen.
 function leave() {
-  playing = false; net.leave(); release(); cam.id = null;
+  playing = false; setHall(false); net.leave(); release(); cam.id = null;
   Object.assign(race, { phase: 'lobby', fins: [], outs: [], racers: new Set(), deadline: 0, sent: false });
   me.gate = Infinity; me.score = 0; me.heal(); me.place({ x: 0, y: 1, z: -4.7 }); ui();
   clearTimeout(bigT); $('big').textContent = ''; $('pop').replaceChildren();
@@ -259,7 +271,7 @@ let last = performance.now(), acc = 0, sendT = 0, boardT = 0;
 function step(now, dt) {
   if (race.phase === 'count') {
     const left = Math.ceil((race.t0 - now) / 1000);
-    if (now >= race.t0) { race.phase = 'race'; me.gate = Infinity; big('Hop!', 900); sfx.go(); }
+    if (now >= race.t0) { race.phase = 'race'; me.gate = Infinity; big('Hop!', 900); sfx.go(); hurray(0.7); }
     else if (left !== race.beep && left <= 3) { race.beep = left; big(left, 1000); sfx.count(); }
   }
   let inp = input;
@@ -297,7 +309,7 @@ function frame(now) {
   const dt = Math.min(0.1, Math.max(0, (now - last) / 1000)); last = now;
   step(now, dt); avatar.update(me.j); dentList.length = 0; dent(me.j);
   for (const r of remotes.values()) { remoteUpdate(r, now); if (r.av.group.visible) dent(r.av.j); }
-  view.setDents(dentList); view.barrier.visible = me.gate < 9; camera(dt, now);
+  view.crowd.update(now / 1000, dt); view.setDents(dentList); view.barrier.visible = me.gate < 9; camera(dt, now);
   if (playing) {
     if (now - sendT > 48) { sendT = now; net.sendState(me.j); }
     if (now - boardT > 200) { boardT = now; board(); }

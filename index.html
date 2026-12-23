@@ -22,11 +22,12 @@
     <button class="pad" id="create" type="submit">Lav en ny bane</button>
     <div class="join"><input id="code" maxlength="5" placeholder="Banekode" aria-label="Banekode" spellcheck="false" autocapitalize="characters"><button class="pad blue" id="join" type="button">Hop ind</button></div>
     <p id="menuError" role="alert"></p>
+    <button class="music" type="button" aria-pressed="true">Musik: til</button>
   </form>
 </main>
 
 <div id="hud">
-  <section id="room"><button id="share" title="Kopiér link til banen"><span id="roomCode"></span><small id="shareText">Kopiér link</small></button><button id="leave">Forlad</button><p id="status" role="status"></p><div id="life" role="img"><span id="hearts"></span><i><b></b></i></div></section>
+  <section id="room"><button id="share" title="Kopiér link til banen"><span id="roomCode"></span><small id="shareText">Kopiér link</small></button><button id="leave">Forlad</button><p id="status" role="status"></p><div id="life" role="img"><span id="hearts"></span><i><b></b></i></div><button id="music" class="music" aria-pressed="true">Musik: til</button></section>
   <section id="race"><strong id="clock">0,0</strong><div id="track"><i></i></div></section>
   <ol id="board" aria-label="Stilling"></ol>
   <div id="hit"></div>
@@ -46,7 +47,7 @@
     <dt>X</dt><dd>Land på maven (gør ondt på puder)</dd>
     <dt>C</dt><dd>Stjerne</dd>
     <dt>R</dt><dd>Kludedukke</dd>
-    <dt>M, H</dt><dd>Lyd, og vis eller skjul styring</dd>
+    <dt>M, N, H</dt><dd>Al lyd, musik, og vis eller skjul styring</dd>
   </dl></section>
   <div id="touch">
     <div id="stick"><i></i></div>

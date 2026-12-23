@@ -1,5 +1,6 @@
 import * as THREE from '../vendor/three.min.js';
 import { HALL, MATS, BLOCKS, PITS, SLOPES, SLOPE_X, SLOPE, FOAM, FINISH, blockMat } from './world.js';
+import { buildCrowd, STAND } from './crowd.js';
 import { POSES, joints, J, N } from './body.js';
 
 const RED = '#e8111f', NAVY = '#12203f', WHITE = '#ffffff';
@@ -117,9 +118,28 @@ export function buildScene(canvas) {
   wall.wrapS = THREE.RepeatWrapping; wall.repeat.x = len / 34;
   const wallMat = new THREE.MeshStandardMaterial({ map: wall, roughness: 0.95, emissive: '#ffffff', emissiveMap: wall, emissiveIntensity: 0.75 });
   for (const s of [1, -1]) {
-    const m = mesh(new THREE.PlaneGeometry(len, HALL.h), wallMat, false); m.rotation.y = -s * Math.PI / 2; m.position.set(s * HALL.x1, HALL.h / 2, (HALL.z0 + HALL.z1) / 2);
+    const m = mesh(new THREE.PlaneGeometry(len, HALL.h), wallMat, false); m.rotation.y = -s * Math.PI / 2; m.position.set(s * STAND.outer, HALL.h / 2, (HALL.z0 + HALL.z1) / 2);
     for (let z = HALL.z0; z < HALL.z1; z += 3) if (!SLOPES.some((q) => z > q.z0 - 3 && z < q.z1)) mesh(rounded(0.24, 1.7, 2.92, 0.08).translate(s * (HALL.x1 - 0.06), 0, z + 1.5), redMat, false);
   }
+  // Tribuner: bander mod banen, trin og et rækværk
+  const standMat = new THREE.MeshStandardMaterial({ color: '#1d2f5e', roughness: 0.95 });
+  const ad = canvasTex(2048, 128, (g, w, h) => {
+    g.fillStyle = '#f4f6ff'; g.fillRect(0, 0, w, h); g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '84px Bungee';
+    ['HOPLA!', 'HEP HEP!', 'HOP HØJERE!', 'KOM SÅ!'].forEach((t, i) => { g.fillStyle = i % 2 ? '#2350b8' : RED; g.fillRect(i * 512, 0, 512, h); g.fillStyle = WHITE; g.fillText(t, i * 512 + 256, 70, 480); });
+  });
+  ad.wrapS = THREE.RepeatWrapping; ad.repeat.x = len / 25.6;
+  const adMat = new THREE.MeshStandardMaterial({ map: ad, roughness: 0.8, emissive: WHITE, emissiveMap: ad, emissiveIntensity: 0.45 }), midZ = (HALL.z0 + HALL.z1) / 2;
+  for (const s of [1, -1]) {
+    const b = mesh(new THREE.PlaneGeometry(len, 1.6), adMat, false); b.rotation.y = -s * Math.PI / 2; b.position.set(s * HALL.x1, STAND.y - 0.8, midZ);
+    const low = mesh(new THREE.PlaneGeometry(len, 1.8), standMat, false); low.rotation.y = -s * Math.PI / 2; low.position.set(s * (HALL.x1 + 0.01), 0.8, midZ);
+    for (let r = 0; r < STAND.rows; r++) mesh(new THREE.BoxGeometry(STAND.depth, 1.2, len).translate(s * (STAND.x + (r + 0.5) * STAND.depth), STAND.y + r * STAND.rise - 0.6, midZ), standMat, false);
+    mesh(new THREE.BoxGeometry(0.16, 0.12, len).translate(s * (HALL.x1 + 0.08), STAND.y + 0.5, midZ), redMat, false);
+    const posts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.07, 0.5, 0.07), redMat, Math.floor(len / 3)); const q = new THREE.Matrix4();
+    for (let i = 0; i < posts.count; i++) posts.setMatrixAt(i, q.makeTranslation(s * (HALL.x1 + 0.08), STAND.y + 0.25, HALL.z0 + 1.5 + i * 3)); posts.frustumCulled = false; scene.add(posts);
+  }
+  const crowd = buildCrowd(scene), endMat = new THREE.MeshStandardMaterial({ color: NAVY, roughness: 0.95, emissive: NAVY, emissiveIntensity: 0.6 }), wideX = STAND.outer * 2;
+  for (const [z, r] of [[HALL.z0 - 0.05, 0], [HALL.z1 + 0.05, Math.PI]]) { const e = mesh(new THREE.PlaneGeometry(wideX, HALL.h), endMat, false); e.position.set(0, HALL.h / 2, z); e.rotation.y = r; }
+
   const lit = (map) => new THREE.MeshStandardMaterial({ roughness: 0.9, map, emissive: '#ffffff', emissiveMap: map, emissiveIntensity: 0.6 });
   const sign = (text, sub) => lit(canvasTex(1024, 968, (g, w, h) => {
     g.fillStyle = NAVY; g.fillRect(0, 0, w, h); g.textAlign = 'center'; g.fillStyle = RED; g.fillRect(90, 250, w - 180, 250);
@@ -127,13 +147,13 @@ export function buildScene(canvas) {
   }));
   const back = mesh(new THREE.PlaneGeometry(18, HALL.h), sign('HOPLA!', 'Trampolinløb'), false); back.position.set(0, HALL.h / 2, HALL.z0);
   const front = mesh(new THREE.PlaneGeometry(18, HALL.h), sign('I MÅL!', 'Godt hoppet'), false); front.position.set(0, HALL.h / 2, HALL.z1); front.rotation.y = Math.PI;
-  mesh(new THREE.PlaneGeometry(18, len).rotateX(Math.PI / 2).translate(0, HALL.h, (HALL.z0 + HALL.z1) / 2), dark, false);
+  mesh(new THREE.PlaneGeometry(wideX, len).rotateX(Math.PI / 2).translate(0, HALL.h, (HALL.z0 + HALL.z1) / 2), dark, false);
 
   // Gitterspær og lamper
   const bars = [], lamps = [];
   for (let z = HALL.z0 + 5; z < HALL.z1; z += 8) {
-    bars.push([0, 15.2, z, 18, 0.16, 0.16, 0], [0, 16.7, z, 18, 0.16, 0.16, 0]);
-    for (let x = -9; x < 9; x += 3) bars.push([x + 1.5, 15.95, z, 3.35, 0.09, 0.09, (x / 3) % 2 ? 0.46 : -0.46]);
+    bars.push([0, 15.2, z, wideX, 0.16, 0.16, 0], [0, 16.7, z, wideX, 0.16, 0.16, 0]);
+    for (let x = -15; x < 15; x += 3) bars.push([x + 1.5, 15.95, z, 3.35, 0.09, 0.09, (x / 3) % 2 ? 0.46 : -0.46]);
     lamps.push([-4.5, 14.9, z + 4], [4.5, 14.9, z + 4]);
   }
   const barI = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: '#25345c', roughness: 0.6 }), bars.length);
@@ -162,7 +182,7 @@ export function buildScene(canvas) {
 
   let w = 0, h = 0, ratio = Math.min(devicePixelRatio, 1.75), slow = 0, prevT = 0;
   return {
-    scene, camera, renderer, barrier,
+    scene, camera, renderer, barrier, crowd,
     setDents(list) { dents.value.forEach((v, i) => (list[i] ? v.set(...list[i]) : v.set(0, -99, 0, 0))); },
     render(focusZ) {
       // Sænk opløsningen, hvis maskinen vedvarende ikke kan følge med

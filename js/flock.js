@@ -1,4 +1,4 @@
-import { surface, FINISH, HALL } from './world.js';
+import { surface, highest, FINISH, HALL } from './world.js';
 
 // Fantasidyrenes bevægelse og sammenstød, uden grafik. Hvert dyr følger en fast rute efter uret
 // og har en forskydning (off), som skub ændrer, og som en fjeder trækker tilbage til ruten.
@@ -28,7 +28,7 @@ function routes() {
     const name = NAMES[i % NAMES.length], r = RADIUS[name];
     const c = { name, r, z: 9 + i * 9.9, y: [3.6, 7, 4.8, 8.4][i % 4], ax: 4.6 + (i % 3) * 0.8, az: 5 + (i % 4) * 0.8, speed: (i % 2 ? -1 : 1) * (0.34 + (i % 5) * 0.05), phase: i * 2.4 };
     // Der skal være plads til at løbe under dyret hele vejen rundt
-    for (let a = 0; a < 6.28; a += 0.1) c.y = Math.max(c.y, surface(c.ax * Math.sin(a), c.z + c.az * Math.cos(a)).y + r + 2.7);
+    for (let a = 0; a < 6.28; a += 0.1) c.y = Math.max(c.y, highest(c.ax * Math.sin(a), c.z + c.az * Math.cos(a)) + r + 2.7);
     c.y = Math.min(c.y, 10.5); list.push(c);
   }
   for (const phase of [0, Math.PI]) list.push({ name: 'drage', r: RADIUS.drage, dragon: true, speed: 0.07, phase });

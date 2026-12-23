@@ -1,7 +1,7 @@
 import { Player, emptyInput, LIVES, HP } from './player.js';
 import { Avatar, PALETTE, LOOK_KEYS, cleanLook } from './avatar.js';
 import { buildScene, DENTS } from './scene.js';
-import { surface, startSlot, finishSlot, FINISH, map, useMap } from './world.js';
+import { surface, startSlot, finishSlot, FINISH, MAPS, map, useMap, setRace, pickMap } from './world.js';
 import { Chase, GRAVE, GRAVE_START, SECRET, fireLevel } from './secret.js';
 import { Fire, setFireScale } from './fire.js';
 import { buildConfetti } from './confetti.js';
@@ -26,6 +26,12 @@ const input = emptyInput(), idle = emptyInput(), remotes = new Map(), track = ne
 const me = new Player(onPlayer);
 let avatar = new Avatar(view.scene, '', look);
 
+/* ---------- Banerne ---------- */
+let course = -1;
+function setCourse(i) { if (!Number.isInteger(i) || !MAPS[i] || i === course) return false; course = i; setRace(i); view.setCourse(i); return true; }
+setCourse(pickMap(-1));
+const bestKey = () => (course ? `best-${course}` : 'best');            // hver bane har sin egen rekord
+
 /* ---------- Løbet ---------- */
 const race = { phase: 'lobby', t0: 0, fins: [], outs: [], racers: new Set(), deadline: 0 };
 const mine = () => race.fins.find((f) => f.pid === net.pid);
@@ -35,6 +41,7 @@ const net = new Net({
   hello: () => ({ name, look, score: me.score }),
   ready(snap) {
     if (Number.isFinite(snap?.clock)) skew = snap.clock - Date.now();
+    if (setCourse(snap?.map) && !secret) me.place(startSlot(net.pid));
     if (Array.isArray(snap?.rides)) for (const r of snap.rides) if (Array.isArray(r) && remotes.has(r[1])) otherRode(r[1], r[0], true);
     if (me.ride) net.send({ t: 'ride', i: flock.list.indexOf(me.ride.c), on: true });
     if (snap && snap.phase !== 'lobby') {
@@ -44,7 +51,7 @@ const net = new Net({
     } else if (race.phase === 'count' || race.phase === 'race') { race.phase = 'lobby'; me.gate = Infinity; revive(); say('The connection changed. Start a new race'); }
     ui();
   },
-  snapshot: () => ({ phase: race.phase, wait: race.t0 - performance.now(), fins: race.fins, outs: race.outs, clock: Date.now() + skew, rides: flock.list.flatMap((c, i) => (c.rider === null ? [] : [[i, c.rider === ME ? net.pid : c.rider]])) }),
+  snapshot: () => ({ map: course, phase: race.phase, wait: race.t0 - performance.now(), fins: race.fins, outs: race.outs, clock: Date.now() + skew, rides: flock.list.flatMap((c, i) => (c.rider === null ? [] : [[i, c.rider === ME ? net.pid : c.rider]])) }),
   joined(pid, info) {
     info.look = cleanLook(info.look);
     remotes.set(pid, { info, buf: [], av: new Avatar(view.scene, info.name, info.look), fire: null, burn: 0, seen: false }); remotes.get(pid).av.group.visible = false;
@@ -62,7 +69,7 @@ const net = new Net({
       else if (m.t === 'fin') hostFinish(pid, Number(m.time));
       else if (m.t === 'out') hostOut(pid);
       else if (m.t === 'score') { setScore(pid, m.score); net.relay({ t: 'score', pid, score: Number(m.score) || 0 }, pid); }
-    } else if (m.t === 'start') begin(COUNT_MS);
+    } else if (m.t === 'start') { newCourse(m.map); begin(COUNT_MS); }
     else if (m.t === 'fin') finished(m.f);
     else if (m.t === 'out') wentOut(m.o);
     else if (m.t === 'done') endRace();
@@ -79,8 +86,9 @@ function hurray(power) { if (!playing || secret) return; cheer(power); view.crow
 function hostStart() {
   if (race.phase === 'count' || race.phase === 'race') return;
   race.racers = new Set([0, ...remotes.keys()]); race.deadline = 0;
-  net.send({ t: 'start' }); begin(COUNT_MS);
+  const next = pickMap(course); net.send({ t: 'start', map: next }); newCourse(next); begin(COUNT_MS);
 }
+function newCourse(i) { setCourse(i); if (!secret) $('pop').replaceChildren(); say(`Map: ${MAPS[course].name}`); }
 function hostFinish(pid, time) {
   if (race.phase !== 'race' || race.fins.some((f) => f.pid === pid)) return;
   const now = performance.now() - race.t0; if (!(Math.abs(now - time) < 2500)) time = now;
@@ -112,9 +120,9 @@ function finished(f) {
   race.fins.push(f);
   if (f.pid === net.pid) {
     const bonus = f.n > 1 ? [500, 300, 200][f.place - 1] ?? 100 : 0;
-    const best = store.get('best', 0); if (!best || f.time < best) store.set('best', f.time);
+    const best = store.get(bestKey(), 0); if (!best || f.time < best) store.set(bestKey(), f.time);
     big(f.n > 1 ? `${nth(f.place)} place` : 'Finished!'); sfx.finish(); hurray(1); confetti.fire(me.pos.x, me.pos.z);
-    pop(`${sec(f.time)} seconds${!best || f.time < best ? ', new personal best' : ''}`, bonus);
+    pop(`${sec(f.time)} seconds${!best || f.time < best ? ', new personal best on this map' : ''}`, bonus);
     if (bonus) { addScore(bonus); sfx.points(bonus, 1, 0.65); }
   } else say(`${f.name} finished ${nth(f.place)}`);
   ui();
@@ -425,4 +433,4 @@ function frame(now) {
   if (secret?.chase) { grave.update(now / 1000, me.pos.z, secret.chase); view.render(me.pos.z, grave.scene); } else view.render(me.pos.z);
 }
 requestAnimationFrame(frame);
-if (location.hostname === 'localhost') window.__hopla = { me, net, race, remotes, input, step, frame, cam, view, keys, flock, streak, confetti, showTrick, get secret() { return secret; }, get grave() { return grave; } };
+if (location.hostname === 'localhost') window.__hopla = { me, net, race, remotes, input, step, frame, cam, view, keys, flock, streak, confetti, showTrick, setCourse, get course() { return course; }, get secret() { return secret; }, get grave() { return grave; } };

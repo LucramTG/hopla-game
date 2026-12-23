@@ -1,5 +1,5 @@
 import * as THREE from '../vendor/three.min.js';
-import { HALL, MATS, BLOCKS, PITS, SLOPES, SLOPE_X, SLOPE, FOAM, FINISH, blockMat } from './world.js';
+import { HALL, MAPS, SLOPE_X, SLOPE, FOAM, FINISH, blockMat } from './world.js';
 import { buildCrowd, STAND } from './crowd.js';
 import { buildCreatures } from './creatures.js';
 import { POSES, joints, J, N } from './body.js';
@@ -19,7 +19,7 @@ export function buildScene(canvas, flock) {
   const scene = new THREE.Scene(); scene.background = new THREE.Color('#0b1530'); scene.fog = new THREE.Fog('#101d3f', 35, 125);
   const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 220);
 
-  scene.add(new THREE.HemisphereLight('#dbe6ff', '#4a3550', 1.9));
+  const hemi = new THREE.HemisphereLight('#dbe6ff', '#4a3550', 1.9); scene.add(hemi); let root = scene;
   const sun = new THREE.DirectionalLight('#fff3e2', 2.3);
   sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.03;
   Object.assign(sun.shadow.camera, { left: -16, right: 16, top: 24, bottom: -24, near: 1, far: 50 });
@@ -27,23 +27,15 @@ export function buildScene(canvas, flock) {
 
   const redMat = new THREE.MeshStandardMaterial({ color: RED, roughness: 0.42 });
   const dark = new THREE.MeshStandardMaterial({ color: '#0a1022', roughness: 1 });
-  const mesh = (geo, mat, shadow = true) => { const m = new THREE.Mesh(geo, mat); m.receiveShadow = true; m.castShadow = shadow; scene.add(m); return m; };
+  const mesh = (geo, mat, shadow = true) => { const m = new THREE.Mesh(geo, mat); m.receiveShadow = true; m.castShadow = shadow; root.add(m); return m; };
 
-  // Rød polstring med huller til trampoliner og skumgrave
-  const shape = new THREE.Shape([[HALL.x0, HALL.z0], [HALL.x1, HALL.z0], [HALL.x1, HALL.z1], [HALL.x0, HALL.z1]].map(([x, z]) => new THREE.Vector2(x, -z)));
-  for (const r of [...MATS, ...PITS]) shape.holes.push(new THREE.Path([[r.x0, r.z0], [r.x1, r.z0], [r.x1, r.z1], [r.x0, r.z1]].map(([x, z]) => new THREE.Vector2(x, -z))));
-  mesh(new THREE.ExtrudeGeometry(shape, { depth: 0.16, bevelEnabled: true, bevelThickness: 0.08, bevelSize: 0.1, bevelOffset: -0.02, bevelSegments: 4 }).rotateX(-Math.PI / 2).translate(0, -0.16, 0), redMat, false);
   mesh(new THREE.PlaneGeometry(18, 180).rotateX(-Math.PI / 2).translate(0, -1.6, 80), dark, false);
-  for (const p of PITS) for (const [x0, x1, z0, z1] of [[p.x0, p.x1, p.z0, p.z0], [p.x0, p.x1, p.z1, p.z1], [p.x0, p.x0, p.z0, p.z1], [p.x1, p.x1, p.z0, p.z1]]) {
-    mesh(new THREE.BoxGeometry(Math.max(0.1, x1 - x0), 1.6, Math.max(0.1, z1 - z0)).translate((x0 + x1) / 2, -0.85, (z0 + z1) / 2), redMat, false);
-  }
   const rounded = (w, h, d, r = 0.14, hole = 0) => {
     const s = new THREE.Shape(), x = w / 2 - r, y = d / 2 - r;
     s.moveTo(-x, -y); s.lineTo(x, -y); s.lineTo(x, y); s.lineTo(-x, y); s.closePath();
     if (hole) { const a = w / 2 - hole + r, b = d / 2 - hole + r; s.holes.push(new THREE.Path([[-a, -b], [a, -b], [a, b], [-a, b]].map(([u, v]) => new THREE.Vector2(u, v)))); }
     return new THREE.ExtrudeGeometry(s, { depth: h - r, bevelEnabled: true, bevelThickness: r, bevelSize: r, bevelSegments: 4 }).rotateX(-Math.PI / 2);
   };
-  for (const b of BLOCKS) mesh(rounded(b.x1 - b.x0 - 0.04, b.y + 1.4, b.z1 - b.z0 - 0.04, 0.14, b.mat ? 0.5 : 0).translate((b.x0 + b.x1) / 2, -1.4 + (b.mat ? 0.03 : 0), (b.z0 + b.z1) / 2), redMat);
 
   // Trampolindug, der giver efter i en vertex shader
   const dents = { value: Array.from({ length: DENTS }, () => new THREE.Vector4(0, -99, 0, 0)) };
@@ -79,35 +71,51 @@ export function buildScene(canvas, flock) {
     to.add(mesh(pins(g, edge(m)), clothM, false));
     if (i % 3 === 1) { const r = Math.min(w, h) * 0.36; to.add(mesh(pins(new THREE.RingGeometry(r - 0.09, r, 56, 1).rotateX(-Math.PI / 2).translate(cx, y + 0.012, cz), edge(m)), lineM, false)); }
   };
-  MATS.forEach((m, i) => addMat(m, i)); BLOCKS.filter((b) => b.mat).forEach((b, i) => addMat({ ...blockMat(b), raised: true }, i));
-
-  // Skrå sidetrampoliner i kløften
-  const slen = Math.hypot(HALL.x1 - SLOPE_X, (HALL.x1 - SLOPE_X) * SLOPE), ang = Math.atan(SLOPE);
-  for (const s of SLOPES) for (const side of [1, -1]) {
-    const n = 4, len = (s.z1 - s.z0) / n;
-    const tilt = (g) => g.translate(slen / 2, 0, 0).rotateZ(ang).scale(side, 1, 1);
-    for (let i = 0; i < n; i++) {
-      const z = s.z0 + (i + 0.5) * len;
-      const g = new THREE.PlaneGeometry(slen - 0.2, len - 0.5, 14, 18).rotateX(-Math.PI / 2);
-      const p = g.attributes.position, a = new Float32Array(p.count), uv = g.attributes.uv;
-      for (let k = 0; k < p.count; k++) { a[k] = Math.min(1, Math.min(slen / 2 - 0.1 - Math.abs(p.getX(k)), (len - 0.5) / 2 - Math.abs(p.getZ(k))) / 0.9); uv.setXY(k, uv.getX(k) * slen, uv.getY(k) * len); }
-      g.setAttribute('pin', new THREE.BufferAttribute(a, 1));
-      mesh(tilt(g).translate(side * SLOPE_X, 0.03, z), clothMat, false);
+  // Selve banen: polstring, trampoliner, klodser, skum og vægpuder i banens egne farver
+  const o = new THREE.Object3D();
+  const buildCourse = (m) => {
+    const { mats: MATS, blocks: BLOCKS, pits: PITS, slopes: SLOPES } = m, group = new THREE.Group(); root = group;
+    const padMat = m.cloth ? new THREE.MeshStandardMaterial({ color: m.pad, roughness: 0.42 }) : redMat, padDouble = new THREE.MeshStandardMaterial({ color: m.pad, roughness: 0.42, side: THREE.DoubleSide });
+    const clothM = m.cloth ? cloth({ map: weave, emissive: m.cloth, emissiveIntensity: 0.7 }) : clothMat, lineM = m.cloth ? cloth({ color: m.line, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }) : lineMat;
+    const shape = new THREE.Shape([[HALL.x0, HALL.z0], [HALL.x1, HALL.z0], [HALL.x1, HALL.z1], [HALL.x0, HALL.z1]].map(([x, z]) => new THREE.Vector2(x, -z)));
+    for (const r of [...MATS, ...PITS]) shape.holes.push(new THREE.Path([[r.x0, r.z0], [r.x1, r.z0], [r.x1, r.z1], [r.x0, r.z1]].map(([x, z]) => new THREE.Vector2(x, -z))));
+    mesh(new THREE.ExtrudeGeometry(shape, { depth: 0.16, bevelEnabled: true, bevelThickness: 0.08, bevelSize: 0.1, bevelOffset: -0.02, bevelSegments: 4 }).rotateX(-Math.PI / 2).translate(0, -0.16, 0), padMat, false);
+    for (const p of PITS) for (const [x0, x1, z0, z1] of [[p.x0, p.x1, p.z0, p.z0], [p.x0, p.x1, p.z1, p.z1], [p.x0, p.x0, p.z0, p.z1], [p.x1, p.x1, p.z0, p.z1]]) {
+      mesh(new THREE.BoxGeometry(Math.max(0.1, x1 - x0), 1.6, Math.max(0.1, z1 - z0)).translate((x0 + x1) / 2, -0.85, (z0 + z1) / 2), padMat, false);
     }
-    for (let i = 0; i <= n; i++) mesh(tilt(new THREE.BoxGeometry(slen, 0.14, 0.5)).translate(side * SLOPE_X, 0.01, s.z0 + i * len), redMat, false).material = redDouble();
-  }
-  function redDouble() { return (redDouble.m ??= new THREE.MeshStandardMaterial({ color: RED, roughness: 0.42, side: THREE.DoubleSide })); }
+    for (const b of BLOCKS) mesh(rounded(b.x1 - b.x0 - 0.04, b.y + 1.4, b.z1 - b.z0 - 0.04, 0.14, b.mat ? 0.5 : 0).translate((b.x0 + b.x1) / 2, -1.4 + (b.mat ? 0.03 : 0), (b.z0 + b.z1) / 2), padMat);
+    MATS.forEach((m, i) => addMat(m, i, clothM, lineM, group)); BLOCKS.filter((b) => b.mat).forEach((b, i) => addMat({ ...blockMat(b), raised: true }, i, clothM, lineM, group));
 
-  // Skumterninger
-  const spots = [];
-  for (const p of PITS) for (let x = p.x0 + 0.3; x < p.x1; x += 0.52) for (let z = p.z0 + 0.3; z < p.z1; z += 0.52) spots.push([x, z]);
-  const cubes = new THREE.InstancedMesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), new THREE.MeshStandardMaterial({ roughness: 0.95 }), spots.length);
-  const o = new THREE.Object3D(), colors = ['#1f7bff', '#ffc21a', '#ff3b45', '#5fc4ff', '#f4f6ff'].map((c) => new THREE.Color(c));
-  spots.forEach(([x, z], i) => {
-    o.position.set(x + (Math.random() - 0.5) * 0.25, FOAM.top - 0.2 + (Math.random() - 0.5) * 0.3, z + (Math.random() - 0.5) * 0.25);
-    o.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3); o.updateMatrix(); cubes.setMatrixAt(i, o.matrix); cubes.setColorAt(i, colors[(Math.random() * 5) | 0]);
-  });
-  cubes.receiveShadow = true; cubes.frustumCulled = false; scene.add(cubes);
+    // Skrå sidetrampoliner i kløften
+    const slen = Math.hypot(HALL.x1 - SLOPE_X, (HALL.x1 - SLOPE_X) * SLOPE), ang = Math.atan(SLOPE);
+    for (const s of SLOPES) for (const side of [1, -1]) {
+      const n = Math.round((s.z1 - s.z0) / 5), len = (s.z1 - s.z0) / n;
+      const tilt = (g) => g.translate(slen / 2, 0, 0).rotateZ(ang).scale(side, 1, 1);
+      for (let i = 0; i < n; i++) {
+        const z = s.z0 + (i + 0.5) * len;
+        const g = new THREE.PlaneGeometry(slen - 0.2, len - 0.5, 14, 18).rotateX(-Math.PI / 2);
+        const p = g.attributes.position, a = new Float32Array(p.count), uv = g.attributes.uv;
+        for (let k = 0; k < p.count; k++) { a[k] = Math.min(1, Math.min(slen / 2 - 0.1 - Math.abs(p.getX(k)), (len - 0.5) / 2 - Math.abs(p.getZ(k))) / 0.9); uv.setXY(k, uv.getX(k) * slen, uv.getY(k) * len); }
+        g.setAttribute('pin', new THREE.BufferAttribute(a, 1));
+        mesh(tilt(g).translate(side * SLOPE_X, 0.03, z), clothM, false);
+      }
+      for (let i = 0; i <= n; i++) mesh(tilt(new THREE.BoxGeometry(slen, 0.14, 0.5)).translate(side * SLOPE_X, 0.01, s.z0 + i * len), padDouble, false);
+    }
+
+    // Skumterninger
+    const spots = [];
+    for (const p of PITS) for (let x = p.x0 + 0.3; x < p.x1; x += 0.52) for (let z = p.z0 + 0.3; z < p.z1; z += 0.52) spots.push([x, z]);
+    const cubes = new THREE.InstancedMesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), new THREE.MeshStandardMaterial({ roughness: 0.95 }), spots.length);
+    const colors = m.foam.map((c) => new THREE.Color(c));
+    spots.forEach(([x, z], i) => {
+      o.position.set(x + (Math.random() - 0.5) * 0.25, FOAM.top - 0.2 + (Math.random() - 0.5) * 0.3, z + (Math.random() - 0.5) * 0.25);
+      o.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3); o.updateMatrix(); cubes.setMatrixAt(i, o.matrix); cubes.setColorAt(i, colors[(Math.random() * colors.length) | 0]);
+    });
+    cubes.receiveShadow = true; cubes.frustumCulled = false; if (spots.length) group.add(cubes);
+    for (const s of [1, -1])
+      for (let z = HALL.z0; z < HALL.z1; z += 3) if (!SLOPES.some((q) => z > q.z0 - 3 && z < q.z1)) mesh(rounded(0.24, 1.7, 2.92, 0.08).translate(s * (HALL.x1 - 0.06), 0, z + 1.5), padMat, false);
+    root = scene; return group;
+  };
 
   // Vægge: mørkeblå med røde springere, røde puder nederst
   const len = HALL.z1 - HALL.z0;
@@ -120,7 +128,6 @@ export function buildScene(canvas, flock) {
   const wallMat = new THREE.MeshStandardMaterial({ map: wall, roughness: 0.95, emissive: '#ffffff', emissiveMap: wall, emissiveIntensity: 0.75 });
   for (const s of [1, -1]) {
     const m = mesh(new THREE.PlaneGeometry(len, HALL.h), wallMat, false); m.rotation.y = -s * Math.PI / 2; m.position.set(s * STAND.outer, HALL.h / 2, (HALL.z0 + HALL.z1) / 2);
-    for (let z = HALL.z0; z < HALL.z1; z += 3) if (!SLOPES.some((q) => z > q.z0 - 3 && z < q.z1)) mesh(rounded(0.24, 1.7, 2.92, 0.08).translate(s * (HALL.x1 - 0.06), 0, z + 1.5), redMat, false);
   }
   // Tribuner: bander mod banen, trin og et rækværk
   const standMat = new THREE.MeshStandardMaterial({ color: '#1d2f5e', roughness: 0.95 });
@@ -181,9 +188,16 @@ export function buildScene(canvas, flock) {
   mesh(new THREE.PlaneGeometry(17.4, 0.96).rotateX(-Math.PI / 2).translate(0, 0.1, FINISH), new THREE.MeshStandardMaterial({ map: line }), false);
   const barrier = mesh(rounded(16, 0.35, 0.25, 0.08).translate(0, 0.75, 0), new THREE.MeshStandardMaterial({ color: '#ffc21a', roughness: 0.5 }));
 
+  // Banerne bygges, første gang de skal bruges
+  const courses = new Map(); let shown = null;
+  const setCourse = (i) => {
+    const m = MAPS[i] ?? MAPS[0]; if (!courses.has(m)) { const g = buildCourse(m); courses.set(m, g); scene.add(g); }
+    if (shown) shown.visible = false; shown = courses.get(m); shown.visible = true; scene.fog.color.set(m.fog); hemi.color.set(m.sky);
+  };
+
   let w = 0, h = 0, ratio = Math.min(devicePixelRatio, 1.75), slow = 0, prevT = 0;
   return {
-    scene, camera, renderer, barrier, crowd, creatures,
+    scene, camera, renderer, barrier, crowd, creatures, setCourse,
     setDents(list) { dents.value.forEach((v, i) => (list[i] ? v.set(...list[i]) : v.set(0, -99, 0, 0))); },
     // Trampoliner til en anden scene, med samme bevægelige dug
     addMats(to, mats, color, line) { const c = cloth({ map: weave, color, emissive: color, emissiveIntensity: 0.12 }), l = cloth({ color: line, emissive: line, emissiveIntensity: 0.5, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }); mats.forEach((m, i) => addMat(m, i, c, l, to)); },

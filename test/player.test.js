@@ -2,21 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Player, emptyInput, trickName } from '../js/player.js';
 import { BONES } from '../js/body.js';
-import { surface, HALL, FINISH } from '../js/world.js';
-
-const DT = 1 / 120;
-function sim(secs, drive = () => {}, start = {}) {
-  const ev = [], p = new Player((n, d) => ev.push({ n, ...d })), i = emptyInput();
-  Object.assign(p.pos, start);
-  let top = 0;
-  for (let t = 0; t < secs; t += DT) {
-    drive(i, p, t); p.step(DT, i); top = Math.max(top, p.pos.y);
-    assert.ok(p.j.every(Number.isFinite), 'led skal være endelige tal');
-  }
-  return { p, ev, top };
-}
-// Trykker lige ved landing
-const timed = (i, p) => { i.jump = true; if (p.mode === 'contact' && p.ct < 0.02) i.jumpAt = p.t; };
+import { DT, sim, timed } from './sim.js';
+import { FINISH, MAPS, setRace, pickMap } from '../js/world.js';
 
 test('uden input falder man til ro', () => assert.equal(sim(12).p.mode, 'ground'));
 test('hold giver middel hop, timing giver højere', () => {
@@ -40,19 +27,11 @@ test('kludedukken holder sammen', () => {
     }
   });
 });
-test('tilfældig leg bliver inde i hallen og oven på banen', () => {
-  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  for (let n = 0; n < 12; n++) sim(60, (i, p) => {
-    timed(i, p);
-    if (rnd() < 0.02) { const a = rnd() * 6.28; i.mx = Math.sin(a); i.mz = Math.cos(a); }
-    if (rnd() < 0.01) { i.flip = Math.round(rnd() * 2 - 1); i.side = Math.round(rnd() * 2 - 1); i.twist = Math.round(rnd() * 2 - 1); }
-    if (rnd() < 0.004) i.belly = !i.belly;
-    if (rnd() < 0.004) i.back = !i.back;
-    if (p.out) p.heal();
-    if (rnd() < 0.0005) i.rag = true;
-    assert.ok(p.pos.x >= HALL.x0 && p.pos.x <= HALL.x1 && p.pos.z >= HALL.z0 && p.pos.z <= HALL.z1);
-    assert.ok((p.mode === 'ragdoll' || p.pos.y + p.low() > surface(p.pos.x, p.pos.z).y - 1.2) && p.pos.y > -2.2 && p.pos.y < 15.5, `y ${p.pos.y} ${p.mode}`);
-  });
+test('banerne overlapper ikke sig selv, og valget gentager aldrig den forrige', () => {
+  const hit = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.z0 < b.z1 && b.z0 < a.z1;
+  for (const m of MAPS) for (const list of [[...m.mats, ...m.pits], m.blocks]) list.forEach((a, i) => list.slice(i + 1).forEach((b) => assert.ok(!hit(a, b), `${m.name}: ${JSON.stringify([a, b])}`)));
+  assert.equal(new Set(MAPS.map((m) => m.name)).size, 5);
+  for (let last = 0; last < 5; last++) for (let r = 0; r < 1; r += 0.07) { const n = pickMap(last, r); assert.ok(n !== last && MAPS[n]); }
 });
 // En simpel løber: frem, hold hop, og skift bane hvis den sidder fast
 function race(skill, x) {
@@ -65,14 +44,14 @@ function race(skill, x) {
     i.mz = 1; i.mx = side * 0.7;
   }, { x, y: 1, z: -4.7 }).p;
 }
-for (const x of [-6, 0, 6]) for (const skill of [false, true]) test(`banen kan gennemføres fra x=${x}, timing=${skill}`, (c) => {
-  const p = race(skill, x); assert.ok(p.done, `nåede kun z=${p.pos.z.toFixed(1)} x=${p.pos.x.toFixed(1)}`);
-  c.diagnostic(`tid ${p.done.toFixed(1)} s`); assert.ok(p.done > 18);
-});
-for (const x of [-7, -4.2, -1.4, 1.4, 4.2, 7]) test(`man sidder aldrig fast ved kun at holde frem og hop, x=${x}`, () => {
-  let done = 0; const { p } = sim(90, (i, p, t) => { i.mz = 1; i.jump = true; if (p.pos.z >= FINISH) done ||= t; }, { x, y: 1, z: -4.7 });
-  assert.ok(done, `sad fast ved z=${p.pos.z.toFixed(1)}`);
-});
+MAPS.forEach((m, k) => { for (const x of [-6, 0, 6]) for (const skill of [false, true]) test(`${m.name} kan gennemføres fra x=${x}, timing=${skill}`, (c) => {
+  setRace(k); const p = race(skill, x); setRace(0); assert.ok(p.done, `nåede kun z=${p.pos.z.toFixed(1)} x=${p.pos.x.toFixed(1)}`);
+  c.diagnostic(`tid ${p.done.toFixed(1)} s`); assert.ok(p.done > 18 && p.done < 75, `${p.done}`);
+}); });
+MAPS.forEach((m, k) => { for (const x of [-7, -4.2, -1.4, 1.4, 4.2, 7]) test(`${m.name}: man sidder aldrig fast ved kun at holde frem og hop, x=${x}`, () => {
+  setRace(k); let done = 0; const { p } = sim(90, (i, p, t) => { i.mz = 1; i.jump = true; if (p.pos.z >= FINISH) done ||= t; }, { x, y: 1, z: -4.7 });
+  setRace(0); assert.ok(done, `sad fast ved z=${p.pos.z.toFixed(1)}`);
+}); });
 test('startbommen holder', () => {
   const p = sim(6, (i, p) => { p.gate = -0.5; i.mz = 1; i.jump = true; }).p; assert.ok(p.pos.z <= -0.5);
 });

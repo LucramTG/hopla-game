@@ -144,11 +144,11 @@ const release = () => { keys.clear(); Object.assign(touch, { x: 0, y: 0, flip: 0
 addEventListener('blur', release);
 const cam = { yaw: 0, pitch: 0.3, y: 2, z: 0, x: 0, dragT: -9 };
 function readInput() {
-  const k = (c) => (keys.has(c) ? 1 : 0);
-  let x = k('KeyD') - k('KeyA') + touch.x, y = k('KeyW') - k('KeyS') + touch.y; const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; }
+  const k = (...c) => (c.some((x) => keys.has(x)) ? 1 : 0);
+  let x = k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft') + touch.x, y = k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown') + touch.y; const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; }
   const s = Math.sin(cam.yaw), c = Math.cos(cam.yaw);
   input.mx = s * y - c * x; input.mz = c * y + s * x;
-  input.jump = !!k('Space') || touch.jump; input.flip = k('ArrowUp') - k('ArrowDown') || touch.flip; input.twist = k('ArrowLeft') - k('ArrowRight') || touch.twist;
+  input.jump = !!k('Space') || touch.jump; input.flip = k('KeyF', 'KeyI') - k('KeyV', 'KeyK') || touch.flip; input.twist = k('KeyB', 'KeyJ') - k('KeyG', 'KeyL') || touch.twist;
   input.side = k('KeyE') - k('KeyQ'); input.tuck = !!(k('ShiftLeft') || k('ShiftRight')) || touch.tuck; input.star = !!k('KeyC');
 }
 $('view').addEventListener('pointerdown', (e) => { if (!playing) return; document.activeElement?.blur?.(); cam.id = e.pointerId; cam.px = e.clientX; cam.py = e.clientY; $('view').setPointerCapture(e.pointerId); });

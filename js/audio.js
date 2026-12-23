@@ -18,7 +18,7 @@ export function initAudio() {
 }
 export function toggleMute() { muted = !muted; if (out) out.gain.value = muted ? 0 : 0.55; return muted; }
 export function setMusic(on) { musicOn = on; if (tunes) tunes.gain.setTargetAtTime(on ? MUSIC_VOL : 0, ctx.currentTime, 0.08); }
-export function setLively(on) { lively = on; }              // trampolinmusik under løb, ellers elevatormusik
+export function setLively(on) { lively = on; }              // actionmusik under løb, ellers elevatormusik
 export function setHall(on) { inHall = on; if (mumble) mumble.gain.setTargetAtTime(on ? MURMUR : 0, ctx.currentTime, 0.3); }   // publikumsmumlen kun inde i banen
 
 function tone(type, f0, f1, dur, vol, delay = 0) { if (ctx) note(ctx, fx, type, f0, f1, ctx.currentTime + delay, dur, vol); }
@@ -94,29 +94,40 @@ function murmur() {
 }
 function noise(c, sec) { const b = c.createBuffer(1, Math.ceil(c.sampleRate * sec), c.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; return b; }
 
-/* ---------- Musik: 16 takter hoppende trampolinpop, 132 bpm ---------- */
-const MUSIC_VOL = 0.5, ELEVATOR_GAIN = 3.2, RACE_GAIN = 2, S16 = 60 / 132 / 4;
-const CHORDS = [0, 9, 5, 7, 0, 9, 5, 7, 5, 7, 4, 9, 5, 7, 0, 7], MINOR = new Set([9, 4]);
-// Melodi pr. takt: [sekstendedel, halvtoner over C5]
+/* ---------- Musik: 16 takter actionrock i a-mol, 160 bpm ---------- */
+const MUSIC_VOL = 0.5, ELEVATOR_GAIN = 3.2, RACE_GAIN = 1.2, S16 = 60 / 160 / 4;
+const CHORDS = [9, 5, 0, 7, 9, 5, 2, 4, 5, 7, 9, 9, 5, 7, 4, 4], MINOR = new Set([9, 2]);
+// Melodi pr. takt: [sekstendedel, halvtoner over C5, længde i sekstendedele]
 const LEAD = [
-  [[0, 7], [3, 7], [6, 12], [10, 9], [12, 7]], [[0, 4], [3, 4], [6, 9], [10, 7], [12, 4]], [[0, 5], [3, 5], [6, 9], [8, 12], [12, 9]], [[0, 7], [2, 9], [4, 11], [8, 14], [12, 11]],
-  [[0, 12], [3, 12], [6, 7], [10, 9], [12, 12]], [[0, 9], [3, 9], [6, 4], [10, 7], [12, 9]], [[0, 5], [3, 9], [6, 12], [10, 9], [12, 5]], [[0, 7], [2, 7], [4, 7], [8, 11], [12, 14]],
-  [[0, 17], [4, 16], [8, 14], [12, 12]], [[0, 14], [4, 12], [8, 11], [12, 7]], [[0, 11], [3, 11], [6, 16], [10, 14], [12, 11]], [[0, 12], [4, 9], [8, 12], [12, 16]],
-  [[0, 17], [3, 16], [6, 14], [10, 12], [12, 9]], [[0, 11], [3, 12], [6, 14], [10, 11], [12, 7]], [[0, 12], [4, 7], [6, 7], [8, 9], [12, 11]], [[0, 12], [6, 12], [8, 14], [12, 11]],
+  [[0, 9, 3], [3, 9, 3], [6, 12, 2], [8, 16, 4], [12, 14, 2], [14, 12, 2]], [[0, 12, 3], [3, 9, 3], [6, 5, 2], [8, 9, 6], [14, 11, 2]],
+  [[0, 12, 3], [3, 12, 3], [6, 14, 2], [8, 16, 4], [12, 19, 4]], [[0, 14, 6], [6, 11, 2], [8, 14, 4], [12, 11, 2], [14, 7, 2]],
+  [[0, 9, 3], [3, 9, 3], [6, 12, 2], [8, 16, 4], [12, 17, 2], [14, 16, 2]], [[0, 17, 3], [3, 16, 3], [6, 12, 2], [8, 9, 6], [14, 12, 2]],
+  [[0, 14, 3], [3, 14, 3], [6, 17, 2], [8, 21, 4], [12, 17, 4]], [[0, 16, 3], [3, 16, 3], [6, 20, 2], [8, 23, 8]],
+  [[0, 21, 6], [6, 17, 2], [8, 12, 8]], [[0, 23, 6], [6, 19, 2], [8, 14, 8]], [[0, 24, 6], [6, 21, 2], [8, 16, 4], [12, 21, 4]], [[0, 19, 3], [3, 16, 3], [6, 12, 2], [8, 9, 8]],
+  [[0, 21, 3], [3, 21, 3], [6, 17, 2], [8, 21, 4], [12, 24, 4]], [[0, 23, 3], [3, 23, 3], [6, 19, 2], [8, 23, 4], [12, 26, 4]], [[0, 28, 6], [6, 26, 2], [8, 23, 8]], [[0, 20, 2], [2, 23, 2], [4, 20, 2], [6, 16, 2], [8, 20, 8]],
 ];
 const hz = (semi, oct = 0) => 261.63 * 2 ** (semi / 12 + oct);
 let hat;
-export function scheduleStep(c, dest, n, t, full) {
+export function scheduleStep(c, dest, n, t) {
   hat ??= noise(c, 0.25);
-  const bar = Math.floor(n / 16) % 16, s = n % 16, root = CHORDS[bar], third = MINOR.has(root) ? 3 : 4;
-  const hiss = (type, freq, dur, vol) => { const b = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(); b.buffer = hat; f.type = type; f.frequency.value = freq; g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0005, t + dur); b.connect(f).connect(g).connect(dest); b.start(t, 0, dur); };
-  if (s % 4 === 0) note(c, dest, 'sine', 150, 45, t, 0.2, 0.5);                                   // stortromme
-  if (s === 4 || s === 12) { hiss('bandpass', 1700, 0.13, 0.32); }                                 // klap
-  if (s % 4 === 2 || (full && s % 2 === 1)) hiss('highpass', 7500, 0.045, s % 4 === 2 ? 0.12 : 0.05);
-  if (s % 4 === 0 || s % 4 === 2) { const f = hz(root > 6 ? root - 12 : root, s % 4 ? -1 : -2); note(c, dest, 'triangle', f * 0.8, f, t, 0.17, 0.42); } // hoppende oktavbas
-  if (s % 4 === 2) for (const k of [0, third, 7]) note(c, dest, 'square', hz((root + k) % 12), hz((root + k) % 12), t, 0.1, 0.035);
-  if (full || bar >= 8) for (const [at, semi] of LEAD[bar]) if (at === s) {                       // melodi med et lille "boing"
-    note(c, dest, 'triangle', hz(semi, 1) * 0.86, hz(semi, 1), t, 0.24, 0.2); note(c, dest, 'square', hz(semi) * 0.86, hz(semi), t, 0.2, 0.035);
+  const bar = Math.floor(n / 16) % 16, s = n % 16, root = CHORDS[bar], third = MINOR.has(root) ? 3 : 4, low = root > 6 ? root - 12 : root, fill = bar % 8 === 7 && s >= 8;
+  const hiss = (type, freq, dur, vol) => { const b = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(); b.buffer = hat; b.loop = true; f.type = type; f.frequency.value = freq; g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0005, t + dur); b.connect(f).connect(g).connect(dest); b.start(t); b.stop(t + dur); };
+  // Rå savtakker gennem et filter, der lukker sig: bruges til bas, guitar og melodi
+  const saw = (freqs, dur, vol, bright) => {
+    const f = c.createBiquadFilter(), g = c.createGain(); f.type = 'lowpass'; f.Q.value = 3; f.frequency.automationRate = 'k-rate'; f.frequency.setValueAtTime(bright, t); f.frequency.exponentialRampToValueAtTime(bright * 0.3, t + dur);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + 0.006); g.gain.setValueAtTime(vol, t + dur * 0.55); g.gain.linearRampToValueAtTime(0.0001, t + dur); f.connect(g).connect(dest);
+    for (const p of freqs) for (const cents of [-8, 8]) { const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.value = p; o.detune.value = cents; o.connect(f); o.start(t); o.stop(t + dur + 0.02); }
+  };
+  if (s % 4 === 0 || s === 10 || (bar % 2 && s === 7)) note(c, dest, 'sine', 185, 46, t, 0.17, 0.6);                    // stortromme med ekstra spark
+  if (s === 4 || s === 12 || fill) { const v = fill ? 0.35 + (s - 8) * 0.07 : 1; hiss('bandpass', 2100, 0.16, 0.5 * v); note(c, dest, 'triangle', 260, 150, t, 0.1, 0.3 * v); }   // lilletromme og hvirvel
+  if (s === 0 && bar % 8 === 0) hiss('highpass', 4200, 1.3, 0.2);                                       // bækken ved hver ny del
+  hiss('highpass', 8000, s % 4 === 2 ? 0.09 : 0.035, s % 4 === 2 ? 0.13 : 0.06);                                       // hihat
+  if (s % 4 !== 1) saw([hz(low, s === 14 ? -1 : -2)], S16 * 0.95, s % 4 ? 0.2 : 0.26, s % 4 ? 900 : 1500);             // galopperende bas
+  if ([0, 3, 6, 10].includes(s)) saw([hz(low, -1), hz(low + 7, -1), hz(low, 0)], s === 10 ? 0.4 : 0.16, 0.055, 2600);  // kvintakkorder
+  if (bar >= 8) { const p = hz(root + [0, third, 7, 12][s % 4], 1); note(c, dest, 'square', p, p, t, 0.08, 0.022); }   // hurtige brudte akkorder i anden del
+  for (const [at, semi, len] of LEAD[bar]) if (at === s) {                                                             // melodi med ekko
+    const d = len * S16, p = hz(semi, 0); saw([p, p * 2], d, 0.06, 4800);
+    note(c, dest, 'triangle', p * 2, p * 2, t + S16 * 3, d, 0.045);
   }
 }
 
@@ -154,7 +165,7 @@ function startMusic() {
     }
     if (next < ctx.currentTime) next = ctx.currentTime + 0.05;
     while (next < ctx.currentTime + 0.35) {
-      if (musicOn && !muted) { if (mode) scheduleStep(ctx, bus[1], n, next, true); else scheduleElevator(ctx, bus[0], n, next); }
+      if (musicOn && !muted) { if (mode) scheduleStep(ctx, bus[1], n, next); else scheduleElevator(ctx, bus[0], n, next); }
       n++; next += mode ? S16 : E16;
     }
   }, 90);

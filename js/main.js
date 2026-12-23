@@ -1,0 +1,266 @@
+import { Player, emptyInput } from './player.js';
+import { Avatar, PALETTE, LOOK_KEYS, cleanLook } from './avatar.js';
+import { buildScene, DENTS } from './scene.js';
+import { surface, startSlot, FINISH, HALL } from './world.js';
+import { Net } from './net.js';
+import { N, J } from './body.js';
+import { initAudio, toggleMute, sfx } from './audio.js';
+
+const $ = (id) => document.getElementById(id), el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('hopla-' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('hopla-' + k, JSON.stringify(v)); } catch { /* privat browsing */ } } };
+const sec = (ms) => (ms / 1000).toFixed(1).replace('.', ','), num = (n) => Math.round(n).toLocaleString('da-DK');
+const LETTERS = 'ABCDEFGHJKLMNPRSTUVXYZ', DT = 1 / 120, COUNT_MS = 3600;
+
+let look = cleanLook(store.get('look', [0, 0, Math.floor(Math.random() * 6), 0])), name = store.get('name', ''), code = '', playing = false;
+await Promise.allSettled(['96px Bungee', '500 16px Rubik', '700 52px Rubik'].map((f) => document.fonts.load(f, 'MÅL!')));
+const view = buildScene($('view'));
+const input = emptyInput(), idle = emptyInput(), remotes = new Map(), track = new Map();
+const me = new Player(onPlayer);
+let avatar = new Avatar(view.scene, '', look);
+
+/* ---------- Løbet ---------- */
+const race = { phase: 'lobby', t0: 0, fins: [], racers: new Set(), deadline: 0 };
+const mine = () => race.fins.find((f) => f.pid === net.pid);
+
+const net = new Net({
+  status: (t, s) => { $('status').textContent = t; $('status').dataset.s = s; },
+  hello: () => ({ name, look, score: me.score }),
+  ready(snap) {
+    if (snap && snap.phase !== 'lobby') {
+      race.fins = Array.isArray(snap.fins) ? snap.fins : [];
+      if (snap.phase === 'count' || snap.phase === 'race') begin(Number(snap.wait) || 0, snap.fins);
+      else race.phase = 'done';
+    } else if (race.phase === 'count' || race.phase === 'race') { race.phase = 'lobby'; me.gate = Infinity; say('Forbindelsen skiftede. Start et nyt løb'); }
+    ui();
+  },
+  snapshot: () => ({ phase: race.phase, wait: race.t0 - performance.now(), fins: race.fins }),
+  joined(pid, info) {
+    info.look = cleanLook(info.look);
+    remotes.set(pid, { info, buf: [], av: new Avatar(view.scene, info.name, info.look), seen: false }); remotes.get(pid).av.group.visible = false;
+    if (net.isHost && (race.phase === 'count' || race.phase === 'race')) race.racers.add(pid);
+    if (net.online) say(`${info.name} er med`); ui();
+  },
+  left(pid) { const r = remotes.get(pid); if (!r) return; r.av.dispose(); remotes.delete(pid); race.racers.delete(pid); ui(); },
+  state(pid, j) { const r = remotes.get(pid); if (!r) return; r.buf.push({ t: performance.now(), j }); if (r.buf.length > 30) r.buf.shift(); },
+  msg(pid, m) {
+    if (net.isHost) {
+      if (m.t === 'want') hostStart();
+      else if (m.t === 'fin') hostFinish(pid, Number(m.time));
+      else if (m.t === 'score') { setScore(pid, m.score); net.relay({ t: 'score', pid, score: Number(m.score) || 0 }, pid); }
+    } else if (m.t === 'start') begin(COUNT_MS);
+    else if (m.t === 'fin') finished(m.f);
+    else if (m.t === 'done') endRace();
+    else if (m.t === 'score') setScore(m.pid ?? 0, m.score);
+  },
+});
+function setScore(pid, s) { const r = remotes.get(pid); if (r) r.info.score = Number(s) || 0; }
+function hostStart() {
+  if (race.phase === 'count' || race.phase === 'race') return;
+  race.racers = new Set([0, ...remotes.keys()]); race.deadline = 0;
+  net.send({ t: 'start' }); begin(COUNT_MS);
+}
+function hostFinish(pid, time) {
+  if (race.phase !== 'race' || race.fins.some((f) => f.pid === pid)) return;
+  const now = performance.now() - race.t0; if (!(Math.abs(now - time) < 2500)) time = now;
+  const f = { pid, time, place: race.fins.length + 1, name: pid === net.pid ? name : remotes.get(pid)?.info.name ?? 'Hopper', n: Math.max(race.racers.size, remotes.size + 1) };
+  if (!race.deadline) race.deadline = performance.now() + 45000;
+  net.send({ t: 'fin', f }); finished(f);
+}
+// Værten afslutter løbet, når alle er i mål, eller 45 s efter den første
+setInterval(() => {
+  if (!net.isHost || race.phase !== 'race') return;
+  const left = [...race.racers].filter((p) => !race.fins.some((f) => f.pid === p));
+  if (!left.length || (race.deadline && performance.now() > race.deadline)) { net.send({ t: 'done' }); endRace(); }
+}, 400);
+function begin(wait, fins = []) {
+  race.phase = 'count'; race.t0 = performance.now() + wait; race.fins = [...fins]; race.sent = false; race.beep = 9;
+  me.place(startSlot(net.pid)); me.gate = -0.5; cam.yaw = 0; ui();
+}
+function finished(f) {
+  if (!f || race.fins.some((x) => x.pid === f.pid)) return;
+  race.fins.push(f);
+  if (f.pid === net.pid) {
+    const bonus = f.n > 1 ? [500, 300, 200][f.place - 1] ?? 100 : 0;
+    const best = store.get('best', 0); if (!best || f.time < best) store.set('best', f.time);
+    big(f.n > 1 ? `Nr. ${f.place}` : 'I mål!'); sfx.finish();
+    pop(`${sec(f.time)} sekunder${!best || f.time < best ? ', ny personlig rekord' : ''}`, bonus);
+    if (bonus) addScore(bonus);
+  } else say(`${f.name} kom i mål som nr. ${f.place}`);
+  ui();
+}
+function endRace() { if (race.phase !== 'race') return; race.phase = 'done'; me.gate = Infinity; ui(); }
+function addScore(n) { me.score += n; net.send({ t: 'score', score: me.score }); }
+
+function onPlayer(type, d) {
+  if (!playing) return;
+  if (type === 'bounce') sfx.bounce(d.power, d.perfect);
+  else if (type === 'crash') { sfx.crash(); if (d.crash) pop('Av!'); }
+  else if (type === 'trick') { sfx.trick(d.combo); pop(d.name + (d.clean ? ', ren landing' : '') + (d.combo > 1 ? `, kombo x${d.combo}` : ''), d.pts); net.send({ t: 'score', score: me.score }); }
+}
+
+/* ---------- Visning ---------- */
+function pop(text, pts) { const e = el('div', text); if (pts) e.append(el('em', '+' + num(pts))); $('pop').prepend(e); while ($('pop').children.length > 3) $('pop').lastChild.remove(); setTimeout(() => e.remove(), 1750); }
+const say = (t) => { if (playing) pop(t); };
+let bigT; function big(t, ms = 1600) { $('big').textContent = t; clearTimeout(bigT); bigT = setTimeout(() => { $('big').textContent = ''; }, ms); }
+function ui() {
+  const busy = race.phase === 'count' || race.phase === 'race', n = remotes.size + 1;
+  document.body.classList.toggle('racing', race.phase !== 'lobby'); $('startBox').hidden = busy; $('start').textContent = race.phase === 'done' ? 'Nyt løb' : 'Start løb';
+  $('startHint').textContent = n > 1 ? `${n} spillere er klar` : 'Send linket til dine venner, eller løb alene mod uret';
+  if (net.online) { $('status').textContent = n > 1 ? `${n} spillere i banen` : 'Online, venter på spillere'; }
+  $('results').hidden = race.phase !== 'done';
+  results();
+}
+function results() {
+  if (race.phase === 'done') $('resList').replaceChildren(...race.fins.map((f) => { const li = el('li'); li.append(el('span', `${f.place}.`), el('span', f.name), el('span', `${sec(f.time)} s`), el('span', `${num(f.pid === net.pid ? me.score : remotes.get(f.pid)?.info.score ?? 0)} p`)); return li; }));
+}
+function board() {
+  const all = [{ pid: net.pid, name, score: me.score, z: me.pos.z, look, me: true }, ...[...remotes].map(([pid, r]) => ({ pid, name: r.info.name, score: r.info.score, z: r.z ?? -5, look: r.info.look }))];
+  const place = (p) => race.fins.find((f) => f.pid === p.pid)?.place ?? 99;
+  if (race.phase === 'lobby') all.sort((a, b) => b.score - a.score); else all.sort((a, b) => place(a) - place(b) || b.z - a.z);
+  results();
+  $('board').replaceChildren(...all.map((p, i) => { const li = el('li', null, p.me ? 'me' : ''); li.append(el('span', i + 1), el('span', p.name), el('span', num(p.score))); return li; }));
+  const keep = new Set(all.map((p) => p.pid));
+  for (const [k, e] of track) if (!keep.has(k)) { e.remove(); track.delete(k); }
+  for (const p of all) {
+    let e = track.get(p.pid); if (!e) { e = el('b'); $('track').append(e); track.set(p.pid, e); }
+    e.className = p.me ? 'me' : ''; e.style.background = PALETTE.shirt[p.look[2]]; e.style.left = Math.min(100, Math.max(0, p.z / FINISH * 100)) + '%';
+  }
+}
+
+/* ---------- Styring ---------- */
+const keys = new Set(), touch = { x: 0, y: 0, flip: 0, twist: 0, tuck: false, jump: false };
+const isTyping = (e) => e.target instanceof HTMLInputElement;
+const press = () => { input.jumpAt = me.t; };
+addEventListener('keydown', (e) => {
+  if (!playing || isTyping(e) || e.metaKey || e.ctrlKey) return;
+  if (/^(Space|Arrow)/.test(e.code)) e.preventDefault();
+  if (e.repeat) return;
+  keys.add(e.code);
+  if (e.code === 'Space') press(); else if (e.code === 'KeyR') input.rag = true;
+  else if (e.code === 'KeyM') say(toggleMute() ? 'Lyd fra' : 'Lyd til'); else if (e.code === 'KeyH') document.body.classList.toggle('nohelp');
+});
+addEventListener('keyup', (e) => keys.delete(e.code));
+const release = () => { keys.clear(); Object.assign(touch, { x: 0, y: 0, flip: 0, twist: 0, tuck: false, jump: false }); };
+addEventListener('blur', release);
+const cam = { yaw: 0, pitch: 0.3, y: 2, z: 0, x: 0, dragT: -9 };
+function readInput() {
+  const k = (c) => (keys.has(c) ? 1 : 0);
+  let x = k('KeyD') - k('KeyA') + touch.x, y = k('KeyW') - k('KeyS') + touch.y; const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; }
+  const s = Math.sin(cam.yaw), c = Math.cos(cam.yaw);
+  input.mx = s * y - c * x; input.mz = c * y + s * x;
+  input.jump = !!k('Space') || touch.jump; input.flip = k('ArrowUp') - k('ArrowDown') || touch.flip; input.twist = k('ArrowLeft') - k('ArrowRight') || touch.twist;
+  input.side = k('KeyE') - k('KeyQ'); input.tuck = !!(k('ShiftLeft') || k('ShiftRight')) || touch.tuck; input.star = !!k('KeyC');
+}
+$('view').addEventListener('pointerdown', (e) => { if (!playing) return; document.activeElement?.blur?.(); cam.id = e.pointerId; cam.px = e.clientX; cam.py = e.clientY; $('view').setPointerCapture(e.pointerId); });
+$('view').addEventListener('pointermove', (e) => { if (cam.id !== e.pointerId) return; cam.yaw -= (e.clientX - cam.px) * 0.005; cam.pitch = Math.min(1.1, Math.max(-0.05, cam.pitch + (e.clientY - cam.py) * 0.004)); cam.px = e.clientX; cam.py = e.clientY; cam.dragT = performance.now(); });
+for (const t of ['pointerup', 'pointercancel']) $('view').addEventListener(t, (e) => { if (cam.id === e.pointerId) cam.id = null; });
+if (matchMedia('(pointer: coarse)').matches) document.body.classList.add('touch');
+const stick = $('stick'), knob = stick.firstElementChild;
+const stickMove = (e) => { const r = stick.getBoundingClientRect(); let x = (e.clientX - r.left) / r.width * 2 - 1, y = 1 - (e.clientY - r.top) / r.height * 2; const l = Math.max(1, Math.hypot(x, y)); touch.x = x / l; touch.y = y / l; knob.style.transform = `translate(${touch.x * 40}px,${-touch.y * 40}px)`; };
+stick.addEventListener('pointerdown', (e) => { stick.setPointerCapture(e.pointerId); stickMove(e); });
+stick.addEventListener('pointermove', (e) => { if (stick.hasPointerCapture(e.pointerId)) stickMove(e); });
+for (const t of ['pointerup', 'pointercancel']) stick.addEventListener(t, () => { touch.x = touch.y = 0; knob.style.transform = ''; });
+for (const b of document.querySelectorAll('#keys button')) {
+  const [k, v] = b.dataset.k.split(':');
+  const set = (on) => { b.classList.toggle('on', on); if (k === 'rag') { if (on) input.rag = true; } else touch[k] = v ? (on ? +v : 0) : on; if (on && k === 'jump') press(); };
+  b.addEventListener('pointerdown', (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); set(true); });
+  for (const t of ['pointerup', 'pointercancel']) b.addEventListener(t, () => set(false));
+}
+document.addEventListener('contextmenu', (e) => { if (playing) e.preventDefault(); });
+
+/* ---------- Menu ---------- */
+const LABEL = { skin: 'Hud', hair: 'Hår', shirt: 'Trøje', shorts: 'Shorts' };
+const COLOR = { skin: ['Lys', 'Gylden', 'Brun', 'Mørk'], hair: ['Sort', 'Brun', 'Blond', 'Rød'], shirt: ['Rød', 'Blå', 'Gul', 'Grøn', 'Hvid', 'Pink'], shorts: ['Blå', 'Mørkeblå', 'Rød', 'Hvid'] };
+LOOK_KEYS.forEach((k, i) => {
+  const f = el('fieldset'), row = el('div', null, 'sw'); f.append(el('legend', LABEL[k]), row);
+  PALETTE[k].forEach((c, n) => {
+    const l = el('label'), r = el('input'), s = el('span'); r.type = 'radio'; r.name = k; r.checked = look[i] === n; r.setAttribute('aria-label', COLOR[k][n]); s.style.background = c;
+    r.addEventListener('change', () => { look[i] = n; store.set('look', look); avatar.dispose(); avatar = new Avatar(view.scene, '', look); }); l.append(r, s); row.append(l);
+  });
+  $('looks').append(f);
+});
+$('name').value = name;
+const hash = () => location.hash.slice(1).toUpperCase().replace(/[^A-Z]/g, '').slice(0, 5);
+if (hash().length === 5) { $('code').value = hash(); $('create').textContent = `Hop ind i bane ${hash()}`; $('create').dataset.join = '1'; }
+$('form').addEventListener('submit', (e) => {
+  e.preventDefault(); if (document.activeElement === $('code')) return $('join').click();
+  play($('create').dataset.join ? hash() : Array.from(crypto.getRandomValues(new Uint32Array(5)), (n) => LETTERS[n % LETTERS.length]).join(''));
+});
+$('join').addEventListener('click', () => {
+  const c = $('code').value.toUpperCase().trim(); if (!/^[A-Z]{5}$/.test(c)) { $('menuError').textContent = 'Banekoden er på 5 bogstaver.'; return $('code').focus(); }
+  play(c);
+});
+function play(c) {
+  name = $('name').value.trim() || 'Hopper'; store.set('name', name); code = c; history.replaceState(null, '', '#' + c);
+  document.activeElement?.blur(); initAudio(); playing = true; document.body.classList.remove('menu'); $('roomCode').textContent = c;
+  me.place(startSlot(Math.floor(Math.random() * 6))); me.score = 0; ui(); net.join(c);
+}
+addEventListener('hashchange', () => { if (hash().length === 5 && hash() !== code) location.reload(); });
+$('start').addEventListener('click', () => { $('start').blur(); initAudio(); if (net.isHost) hostStart(); else net.send({ t: 'want' }); });
+$('share').addEventListener('click', async () => {
+  $('share').blur(); let ok = true; try { await navigator.clipboard.writeText(location.href); } catch { ok = false; }
+  $('shareText').textContent = ok ? 'Linket er kopieret' : 'Kopiér adressen øverst'; setTimeout(() => { $('shareText').textContent = 'Kopiér link'; }, 2200);
+});
+
+/* ---------- Hovedløkke ---------- */
+const tmp = new Float32Array(N * 3), dentList = [];
+function remoteUpdate(r, now) {
+  const b = r.buf, t = now - 110; if (!b.length) return;
+  while (b.length > 2 && b[1].t < t) b.shift();
+  const a = b[0], c = b[1] ?? a, k = c.t > a.t ? Math.min(1, Math.max(0, (t - a.t) / (c.t - a.t))) : 1;
+  const jump = Math.abs(a.j[2] - c.j[2]) > 5;
+  for (let i = 0; i < tmp.length; i++) tmp[i] = jump ? c.j[i] : a.j[i] + (c.j[i] - a.j[i]) * k;
+  r.z = (tmp[J.hipL * 3 + 2] + tmp[J.hipR * 3 + 2]) / 2; r.av.update(tmp); r.av.group.visible = true;
+}
+function dent(j) {
+  let lo = 0; for (let i = 1; i < N; i++) if (j[i * 3 + 1] < j[lo * 3 + 1]) lo = i;
+  const x = lo >= 11 ? (j[33] + j[36]) / 2 : j[lo * 3], z = lo >= 11 ? (j[35] + j[38]) / 2 : j[lo * 3 + 2], s = surface(x, z), d = s.y - j[lo * 3 + 1] + 0.09;
+  if ((s.type === 'mat' || s.type === 'slope') && d > 0 && dentList.length < DENTS) dentList.push([x, s.y, z, Math.min(0.8, d)]);
+}
+let last = performance.now(), acc = 0, sendT = 0, boardT = 0;
+function step(now, dt) {
+  if (race.phase === 'count') {
+    const left = Math.ceil((race.t0 - now) / 1000);
+    if (now >= race.t0) { race.phase = 'race'; me.gate = Infinity; big('Hop!', 900); sfx.go(); }
+    else if (left !== race.beep && left <= 3) { race.beep = left; big(left, 1000); sfx.count(); }
+  }
+  let inp = input;
+  if (playing) readInput();
+  else { inp = idle; idle.jump = true; if (me.mode === 'contact') idle.jumpAt = me.t; idle.flip = me.vel.y > 10 && me.airT < 0.3 ? (Math.floor(me.t / 4) % 2 ? 1 : -1) : 0; }
+  acc = Math.min(acc + dt, 0.1);
+  while (acc >= DT) { me.step(DT, inp); acc -= DT; }
+  if (race.phase === 'race' && !race.sent && me.pos.z >= FINISH) { race.sent = true; const time = now - race.t0; if (net.isHost) hostFinish(net.pid, time); else net.send({ t: 'fin', time }); }
+}
+function camera(dt, now) {
+  const p = me.pos, c = view.camera, k = 1 - Math.exp(-dt * 9), ky = 1 - Math.exp(-dt * 5);
+  if (!playing) {
+    const wide = innerWidth > 700, a = Math.sin(now / 5000) * 0.35; cam.x = p.x; cam.z = p.z; cam.y = p.y + 1;
+    c.position.set(p.x + Math.sin(a) * 6.5 + (wide ? 1.8 : 0), 2.6 + p.y * 0.4, p.z + Math.cos(a) * 7); c.position.z = Math.max(p.z + 3, c.position.z);
+    c.lookAt(p.x + (wide ? -2.2 : 0) + 0, p.y * 0.75 + (wide ? 1 : -2.4), p.z); return;
+  }
+  if (cam.id == null && now - cam.dragT > 1500 && (input.mx || input.mz)) { const y = Math.atan2(Math.sin(cam.yaw), Math.cos(cam.yaw)); cam.yaw = y * Math.exp(-dt * 1.6); cam.pitch += (0.3 - cam.pitch) * (1 - Math.exp(-dt * 1.6)); }
+  if (Math.abs(p.z - cam.z) > 12) cam.z = p.z, cam.x = p.x, cam.y = p.y + 1.2;
+  cam.x += (p.x * 0.85 - cam.x) * k; cam.z += (p.z - cam.z) * k; cam.y += (p.y + 1.2 - cam.y) * ky;
+  const dist = 7.4 + Math.min(3, Math.max(0, p.y) * 0.25), h = Math.cos(cam.pitch) * dist;
+  const cx = Math.min(HALL.x1 - 0.5, Math.max(HALL.x0 + 0.5, cam.x - Math.sin(cam.yaw) * h)), cz = Math.min(HALL.z1 - 0.5, Math.max(HALL.z0 + 0.5, cam.z - Math.cos(cam.yaw) * h));
+  cam.floor = (cam.floor ?? 0) + (surface(cx, cz).y + 0.7 - (cam.floor ?? 0)) * ky;
+  c.position.set(cx, Math.min(14, Math.max(cam.floor, cam.y + 0.4 + Math.sin(cam.pitch) * dist)), cz);
+  c.lookAt(cam.x + Math.sin(cam.yaw) * 1.5, cam.y, cam.z + Math.cos(cam.yaw) * 1.5);
+}
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.1, Math.max(0, (now - last) / 1000)); last = now;
+  step(now, dt); avatar.update(me.j); dentList.length = 0; dent(me.j);
+  for (const r of remotes.values()) { remoteUpdate(r, now); if (r.av.group.visible) dent(r.av.j); }
+  view.setDents(dentList); view.barrier.visible = me.gate < 9; camera(dt, now);
+  if (playing) {
+    if (now - sendT > 48) { sendT = now; net.sendState(me.j); }
+    if (now - boardT > 200) { boardT = now; board(); }
+    const f = mine(); $('race').hidden = race.phase === 'lobby';
+    $('clock').textContent = sec(f ? f.time : race.phase === 'race' ? now - race.t0 : 0);
+    $('turbo').classList.toggle('on', me.turbo > 0); $('turbo').querySelector('b').style.transform = `scaleX(${Math.min(1, Math.max(0, me.turbo) / 4)})`;
+  }
+  view.render(me.pos.z);
+}
+requestAnimationFrame(frame);
+if (location.hostname === 'localhost') window.__hopla = { me, net, race, remotes, input, step, frame, cam, view, keys };

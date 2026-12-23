@@ -1,0 +1,1 @@
+{"type":"module","private":true,"name":"hopla","scripts":{"test":"node --test"}}

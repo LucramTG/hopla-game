@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Hopla! Trampolinløb</title>
+<meta name="description" content="Multiplayer-trampolinløb i 3D. Hop hurtigst i mål, og lav tricks for point.">
+<meta name="theme-color" content="#0b1530">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23e8111f'/><path d='M5 22q11 7 22 0' stroke='white' stroke-width='3' fill='none' stroke-linecap='round'/><circle cx='16' cy='11' r='5' fill='white'/></svg>">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="menu">
+<canvas id="view" aria-label="Spillet"></canvas>
+
+<main id="menu">
+  <h1>Hopla!</h1>
+  <p class="lead">Hop hurtigst i mål. Tricks giver point og turbo.</p>
+  <form id="form" autocomplete="off">
+    <label for="name">Dit navn i spillet</label>
+    <input id="name" maxlength="14" placeholder="Hopper" spellcheck="false">
+    <div id="looks"></div>
+    <button class="pad" id="create" type="submit">Lav en ny bane</button>
+    <div class="join"><input id="code" maxlength="5" placeholder="Banekode" aria-label="Banekode" spellcheck="false" autocapitalize="characters"><button class="pad blue" id="join" type="button">Hop ind</button></div>
+    <p id="menuError" role="alert"></p>
+  </form>
+</main>
+
+<div id="hud">
+  <section id="room"><button id="share" title="Kopiér link til banen"><span id="roomCode"></span><small id="shareText">Kopiér link</small></button><p id="status" role="status"></p></section>
+  <section id="race"><strong id="clock">0,0</strong><div id="track"><i></i></div></section>
+  <ol id="board" aria-label="Stilling"></ol>
+  <div id="pop" aria-live="polite"></div>
+  <div id="big" aria-live="assertive"></div>
+  <div id="turbo"><span>Turbo</span><i><b></b></i></div>
+  <section id="results" hidden><h2>Resultat</h2><ol id="resList"></ol></section>
+  <div id="startBox"><button class="pad" id="start">Start løb</button><p id="startHint"></p></div>
+  <section id="help"><h2>Styring</h2><dl>
+    <dt>W A S D</dt><dd>Løb og styr i luften</dd>
+    <dt>Mellemrum</dt><dd>Hop. Tryk lige når du lander for at komme højere</dd>
+    <dt>↑ ↓</dt><dd>Forlæns og baglæns salto</dd>
+    <dt>← →</dt><dd>Skrue</dd>
+    <dt>Q E</dt><dd>Sidelæns salto</dd>
+    <dt>Shift</dt><dd>Rul sammen og roter hurtigere</dd>
+    <dt>C</dt><dd>Stjerne</dd>
+    <dt>R</dt><dd>Kludedukke</dd>
+    <dt>M, H</dt><dd>Lyd, og vis eller skjul styring</dd>
+  </dl></section>
+  <div id="touch">
+    <div id="stick"><i></i></div>
+    <div id="keys">
+      <button data-k="flip:-1">Bag&shy;læns</button><button data-k="flip:1">For&shy;læns</button><button data-k="twist:1">Skrue</button>
+      <button data-k="rag">Dukke</button><button data-k="tuck">Rul</button><button data-k="jump" class="hop">Hop</button>
+    </div>
+  </div>
+</div>
+<noscript>Spillet kræver JavaScript.</noscript>
+<script src="vendor/peerjs.min.js"></script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

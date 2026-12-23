@@ -179,6 +179,12 @@ export class Player {
     this.on('bounce', { power: v / VMAX, perfect });
   }
   launch(v) { this.vel.y = v; this.mode = 'air'; this.takeoff = this.best = this.pos.y; this.airT = 0; this.groundT = 0; this.side = 0; if (!this.rest) this.flip = 0; }
+  // Landet oven på et flyvende dyr. Det er blødt, så man kommer ikke til skade
+  rebound(vin, inp) {
+    this.land('foam', vin); this.takeoff = this.pos.y;
+    this.vel.y = inp.jump ? clamp(vin + 1.5, 10.5, 15) : clamp(vin * 0.85, 7, 12); this.on('bounce', { power: this.vel.y / VMAX });
+  }
+  dollVel() { const a = J.hipL * 3, d = (k) => (this.j[a + k] - this.prev[a + k]) * 120; return { x: d(0), y: d(1), z: d(2) }; }
   settle(dt) { const k = Math.exp(-16 * dt); this.flip = this.rest + (this.flip - this.rest) * k; this.side *= k; }
 
   ground(dt, inp, moving) {

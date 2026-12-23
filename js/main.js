@@ -2,6 +2,7 @@ import { Player, emptyInput, LIVES, HP } from './player.js';
 import { Avatar, PALETTE, LOOK_KEYS, cleanLook } from './avatar.js';
 import { buildScene, DENTS } from './scene.js';
 import { surface, startSlot, finishSlot, FINISH, HALL } from './world.js';
+import { Flock } from './flock.js';
 import { Net } from './net.js';
 import { N, J } from './body.js';
 import { initAudio, toggleMute, setMusic, setLively, setHall, soundRunning, watchSound, cheer, gasp, sfx } from './audio.js';
@@ -13,7 +14,10 @@ const LETTERS = 'ABCDEFGHJKLMNPRSTUVXYZ', DT = 1 / 120, COUNT_MS = 3600;
 
 let look = cleanLook(store.get('look', [0, 0, Math.floor(Math.random() * 6), 0])), name = store.get('name', ''), code = '', playing = false;
 await Promise.allSettled(['96px Bungee', '500 16px Rubik', '700 52px Rubik'].map((f) => document.fonts.load(f, 'MÅL!')));
-const view = buildScene($('view'));
+// skew retter uret ind efter værten, så alle ser dyrene samme sted
+let skew = 0; const clock = () => (Date.now() + skew) / 1000;
+const flock = new Flock((i, v, top) => { sfx.creature(top); net.send({ t: 'poke', i, v: v.map((n) => Math.round(n * 100) / 100) }); });
+const view = buildScene($('view'), flock);
 const input = emptyInput(), idle = emptyInput(), remotes = new Map(), track = new Map();
 const me = new Player(onPlayer);
 let avatar = new Avatar(view.scene, '', look);
@@ -26,6 +30,7 @@ const net = new Net({
   status: (t, s) => { $('status').textContent = t; $('status').dataset.s = s; },
   hello: () => ({ name, look, score: me.score }),
   ready(snap) {
+    if (Number.isFinite(snap?.clock)) skew = snap.clock - Date.now();
     if (snap && snap.phase !== 'lobby') {
       race.fins = Array.isArray(snap.fins) ? snap.fins : [];
       if (snap.phase === 'count' || snap.phase === 'race') begin(Number(snap.wait) || 0, snap.fins, Array.isArray(snap.outs) ? snap.outs : []);
@@ -33,7 +38,7 @@ const net = new Net({
     } else if (race.phase === 'count' || race.phase === 'race') { race.phase = 'lobby'; me.gate = Infinity; revive(); say('The connection changed. Start a new race'); }
     ui();
   },
-  snapshot: () => ({ phase: race.phase, wait: race.t0 - performance.now(), fins: race.fins, outs: race.outs }),
+  snapshot: () => ({ phase: race.phase, wait: race.t0 - performance.now(), fins: race.fins, outs: race.outs, clock: Date.now() + skew }),
   joined(pid, info) {
     info.look = cleanLook(info.look);
     remotes.set(pid, { info, buf: [], av: new Avatar(view.scene, info.name, info.look), seen: false }); remotes.get(pid).av.group.visible = false;
@@ -43,6 +48,7 @@ const net = new Net({
   left(pid) { const r = remotes.get(pid); if (!r) return; r.av.dispose(); remotes.delete(pid); race.racers.delete(pid); ui(); },
   state(pid, j) { const r = remotes.get(pid); if (!r) return; r.buf.push({ t: performance.now(), j }); if (r.buf.length > 30) r.buf.shift(); },
   msg(pid, m) {
+    if (m.t === 'poke') { if (flock.poke(m.i, m.v) && net.isHost) net.relay({ t: 'poke', i: m.i, v: m.v }, pid); return; }
     if (net.isHost) {
       if (m.t === 'want') hostStart();
       else if (m.t === 'fin') hostFinish(pid, Number(m.time));
@@ -112,7 +118,7 @@ function onPlayer(type, d) {
   if (!playing) return;
   if (type === 'bounce') sfx.bounce(d.power, d.perfect);
   else if (type === 'crash') { sfx.crash(); if (d.crash) gasp(); }
-  else if (type === 'hurt') { pop(`Av! ${d.dmg} skade`); health(); $('hit').classList.remove('on'); void $('hit').offsetWidth; $('hit').classList.add('on'); }
+  else if (type === 'hurt') { pop(`Ouch! ${d.dmg} damage`); health(); $('hit').classList.remove('on'); void $('hit').offsetWidth; $('hit').classList.add('on'); }
   else if (type === 'life') lostLife(d.lives);
   else if (type === 'trick') { sfx.points(d.pts, d.combo); hurray(Math.min(1, 0.35 + d.pts / 500)); pop(d.name + (d.clean ? ', clean landing' : '') + (d.combo > 1 ? `, combo x${d.combo}` : ''), d.pts); net.send({ t: 'score', score: me.score }); }
 }
@@ -296,7 +302,8 @@ function step(now, dt) {
   if (playing) readInput();
   else { inp = idle; idle.jump = true; if (me.mode === 'contact') idle.jumpAt = me.t; idle.flip = me.vel.y > 10 && me.airT < 0.3 ? (Math.floor(me.t / 4) % 2 ? 1 : -1) : 0; }
   acc = Math.min(acc + dt, 0.1);
-  while (acc >= DT) { me.step(DT, inp); acc -= DT; }
+  flock.update(clock(), dt);
+  while (acc >= DT) { me.step(DT, inp); if (playing) flock.touch(me, inp); acc -= DT; }
   if (race.phase === 'race' && !race.sent && !me.out && !restart && me.pos.z >= FINISH) { race.sent = true; const time = now - race.t0; if (net.isHost) hostFinish(net.pid, time); else net.send({ t: 'fin', time }); }
 }
 function camera(dt, now) {
@@ -320,7 +327,7 @@ function frame(now) {
   const dt = Math.min(0.1, Math.max(0, (now - last) / 1000)); last = now;
   step(now, dt); avatar.update(me.j); dentList.length = 0; dent(me.j);
   for (const r of remotes.values()) { remoteUpdate(r, now); if (r.av.group.visible) dent(r.av.j); }
-  view.crowd.update(now / 1000, dt); view.setDents(dentList); view.barrier.visible = me.gate < 9; camera(dt, now); view.creatures.update(Date.now() / 1000, view.camera);
+  view.crowd.update(now / 1000, dt); view.setDents(dentList); view.barrier.visible = me.gate < 9; camera(dt, now); view.creatures.update(flock.t, view.camera);
   if (playing) {
     if (now - sendT > 48) { sendT = now; net.sendState(me.j); }
     if (now - boardT > 200) { boardT = now; board(); }
@@ -331,4 +338,4 @@ function frame(now) {
   view.render(me.pos.z);
 }
 requestAnimationFrame(frame);
-if (location.hostname === 'localhost') window.__hopla = { me, net, race, remotes, input, step, frame, cam, view, keys };
+if (location.hostname === 'localhost') window.__hopla = { me, net, race, remotes, input, step, frame, cam, view, keys, flock };

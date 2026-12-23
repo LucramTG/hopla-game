@@ -12,7 +12,7 @@ function canvasTex(w, h, draw) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
 }
 
-export function buildScene(canvas) {
+export function buildScene(canvas, flock) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.toneMapping = THREE.NeutralToneMapping; renderer.toneMappingExposure = 1.05;
@@ -138,7 +138,7 @@ export function buildScene(canvas) {
     const posts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.07, 0.5, 0.07), redMat, Math.floor(len / 3)); const q = new THREE.Matrix4();
     for (let i = 0; i < posts.count; i++) posts.setMatrixAt(i, q.makeTranslation(s * (HALL.x1 + 0.08), STAND.y + 0.25, HALL.z0 + 1.5 + i * 3)); posts.frustumCulled = false; scene.add(posts);
   }
-  const crowd = buildCrowd(scene), creatures = buildCreatures(scene), endMat = new THREE.MeshStandardMaterial({ color: NAVY, roughness: 0.95, emissive: NAVY, emissiveIntensity: 0.6 }), wideX = STAND.outer * 2;
+  const crowd = buildCrowd(scene), creatures = buildCreatures(scene, flock), endMat = new THREE.MeshStandardMaterial({ color: NAVY, roughness: 0.95, emissive: NAVY, emissiveIntensity: 0.6 }), wideX = STAND.outer * 2;
   for (const [z, r] of [[HALL.z0 - 0.05, 0], [HALL.z1 + 0.05, Math.PI]]) { const e = mesh(new THREE.PlaneGeometry(wideX, HALL.h), endMat, false); e.position.set(0, HALL.h / 2, z); e.rotation.y = r; }
 
   const lit = (map) => new THREE.MeshStandardMaterial({ roughness: 0.9, map, emissive: '#ffffff', emissiveMap: map, emissiveIntensity: 0.6 });

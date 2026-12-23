@@ -32,6 +32,7 @@ export const sfx = {
   bounce: (p, perfect) => { tone('sine', 90 + p * 40, 260 + p * 260, 0.22, 0.35); if (perfect) tone('triangle', 520, 1040, 0.16, 0.16, 0.03); },
   points: (pts, combo = 1, delay = 0) => { if (ctx) pointSound(ctx, fx, ctx.currentTime + delay, pts, combo); },
   crash: () => { tone('sawtooth', 220, 60, 0.35, 0.12); tone('sine', 110, 45, 0.3, 0.35); },
+  creature: (top) => { tone('triangle', top ? 420 : 760, top ? 980 : 430, 0.24, 0.2); tone('sine', top ? 640 : 1150, top ? 1480 : 620, 0.2, 0.1, 0.05); },
   count: () => tone('square', 440, 440, 0.16, 0.09), go: () => tone('square', 880, 880, 0.5, 0.1),
   finish: () => [0, 4, 7, 12, 16].forEach((s, i) => tone('triangle', 523 * 2 ** (s / 12), 523 * 2 ** (s / 12), 0.35, 0.2, i * 0.11)),
 };

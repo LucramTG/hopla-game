@@ -27,7 +27,7 @@ export class Player {
     this.hp -= dmg; this.on('hurt', { dmg });
     if (this.hp > 0) return;
     this.lives--; this.out = this.lives === 0; if (!this.out) this.hp = HP;
-    if (this.out && this.mode !== 'ragdoll') this.startRagdoll(true);
+    if (this.mode !== 'ragdoll') this.startRagdoll(true);
     this.on('life', { lives: this.lives });
   }
   // På maven eller ryggen er kroppens laveste punkt op til 0,85 m over "fødderne" (pos.y)
@@ -144,7 +144,7 @@ export class Player {
       this.combo = 0; this.last = ''; this.startRagdoll(true);
       this.hurt((8 + vin * 1.8) * (hard ? 1.7 : 1)); return false;          // skumgraven er altid blød
     }
-    if (hard && vin > 13) { this.hurt((vin - 13) * 7 + 5); if (this.out) return false; }
+    if (hard && vin > 13) { this.hurt((vin - 13) * 7 + 5); if (this.mode === 'ragdoll') return false; }
     const name = trickName(this.flip > 0 ? flips : -flips, sides, halves, this.starT > 0.35, flips + sides > 0 && this.tuckT > 0.3, belly ? 'mavelanding' : back ? 'ryglanding' : '');
     if (name) {
       let pts = Math.round(100 * flips ** 1.4 + 120 * sides ** 1.4 + 40 * halves ** 1.2) + (this.starT > 0.35 ? 50 : 0) + (lying ? 60 : 0);

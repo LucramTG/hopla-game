@@ -109,6 +109,13 @@ test('tre liv, derefter ude, og heal giver dem igen', () => {
   const i = emptyInput(); for (let k = 0; k < 600; k++) p.step(DT, i); assert.equal(p.mode, 'ragdoll');
   p.heal(); for (let k = 0; k < 600; k++) p.step(DT, i); assert.equal(p.mode, 'ground'); assert.equal(p.lives, 3);
 });
+test('hårdt fald, der koster et liv, vælter figuren og giver nyt helbred', () => {
+  const ev = [], p = new Player((n, d) => ev.push([n, d])), i = emptyInput(); p.hp = 5; Object.assign(p.pos, { x: 0, y: 9, z: -0.8 });
+  while (p.mode === 'air') p.step(DT, i);
+  assert.equal(p.mode, 'ragdoll'); assert.equal(p.lives, 2); assert.equal(p.hp, 100);
+  p.place({ x: 0, y: 0.6, z: -4.7 }); for (let k = 0; k < 240; k++) p.step(DT, i);
+  assert.equal(p.mode, 'ground'); assert.ok(Math.abs(p.pos.z + 4.7) < 0.1); assert.equal(p.lives, 2);
+});
 test('tricknavne', () => {
   assert.equal(trickName(-2, 0, 2, false, false), 'Dobbelt baglæns salto med hel skrue');
   assert.equal(trickName(0, 0, 0, false, false), '');

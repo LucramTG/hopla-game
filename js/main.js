@@ -91,7 +91,7 @@ setInterval(() => {
 }, 400);
 function begin(wait, fins = [], outs = []) {
   race.phase = 'count'; race.t0 = performance.now() + wait; race.fins = [...fins]; race.outs = [...outs]; race.sent = false; race.beep = 9;
-  me.heal(); health(); me.place(startSlot(net.pid)); me.gate = -0.5; cam.yaw = 0; ui();
+  cancelRestart(); me.heal(); health(); me.place(startSlot(net.pid)); me.gate = -0.5; cam.yaw = 0; ui();
 }
 function finished(f) {
   if (!f || race.fins.some((x) => x.pid === f.pid)) return;
@@ -117,10 +117,17 @@ function onPlayer(type, d) {
   else if (type === 'trick') { sfx.points(d.pts, d.combo); hurray(Math.min(1, 0.35 + d.pts / 500)); pop(d.name + (d.clean ? ', ren landing' : '') + (d.combo > 1 ? `, kombo x${d.combo}` : ''), d.pts); net.send({ t: 'score', score: me.score }); }
 }
 
-let outAt = 0;
+let outAt = 0, restart = 0;
+const cancelRestart = () => { clearTimeout(restart); restart = 0; };
 function lostLife(lives) {
   health(); if (!lives) outAt = performance.now();
-  if (lives) return big(lives === 1 ? '1 liv tilbage' : `${lives} liv tilbage`);
+  cancelRestart();
+  if (lives) {
+    big(lives === 1 ? '1 liv tilbage' : `${lives} liv tilbage`);
+    // Lad faldet ses, og send så spilleren tilbage til start. Uret kører videre.
+    if (!mine()) restart = setTimeout(() => { restart = 0; me.place(startSlot(net.pid)); say('Forfra fra start!'); }, 1300);
+    return;
+  }
   big('Ude!', 2200);
   if (race.phase === 'race') { if (net.isHost) hostOut(net.pid); else net.send({ t: 'out' }); }
   else setTimeout(() => { if (me.out && race.phase !== 'race') { revive(); say('Du har fået tre nye liv'); } }, 2500);
@@ -242,7 +249,7 @@ function play(c) {
 }
 // Tilbage til startskærmen. De andre spiller videre, og banekoden står klar, hvis man vil ind igen.
 function leave() {
-  playing = false; setHall(false); initAudio(); net.leave(); release(); cam.id = null;
+  playing = false; cancelRestart(); setHall(false); initAudio(); net.leave(); release(); cam.id = null;
   Object.assign(race, { phase: 'lobby', fins: [], outs: [], racers: new Set(), deadline: 0, sent: false });
   me.gate = Infinity; me.score = 0; me.heal(); me.place({ x: 0, y: 1, z: -4.7 }); ui();
   clearTimeout(bigT); $('big').textContent = ''; $('pop').replaceChildren();
@@ -285,7 +292,7 @@ function step(now, dt) {
   else { inp = idle; idle.jump = true; if (me.mode === 'contact') idle.jumpAt = me.t; idle.flip = me.vel.y > 10 && me.airT < 0.3 ? (Math.floor(me.t / 4) % 2 ? 1 : -1) : 0; }
   acc = Math.min(acc + dt, 0.1);
   while (acc >= DT) { me.step(DT, inp); acc -= DT; }
-  if (race.phase === 'race' && !race.sent && !me.out && me.pos.z >= FINISH) { race.sent = true; const time = now - race.t0; if (net.isHost) hostFinish(net.pid, time); else net.send({ t: 'fin', time }); }
+  if (race.phase === 'race' && !race.sent && !me.out && !restart && me.pos.z >= FINISH) { race.sent = true; const time = now - race.t0; if (net.isHost) hostFinish(net.pid, time); else net.send({ t: 'fin', time }); }
 }
 // Er man ude, følger kameraet den forreste, der stadig løber
 function focus() {

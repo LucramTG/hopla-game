@@ -26,9 +26,10 @@
 </main>
 
 <div id="hud">
-  <section id="room"><button id="share" title="Kopiér link til banen"><span id="roomCode"></span><small id="shareText">Kopiér link</small></button><button id="leave">Forlad</button><p id="status" role="status"></p></section>
+  <section id="room"><button id="share" title="Kopiér link til banen"><span id="roomCode"></span><small id="shareText">Kopiér link</small></button><button id="leave">Forlad</button><p id="status" role="status"></p><div id="life" role="img"><span id="hearts"></span><i><b></b></i></div></section>
   <section id="race"><strong id="clock">0,0</strong><div id="track"><i></i></div></section>
   <ol id="board" aria-label="Stilling"></ol>
+  <div id="hit"></div>
   <div id="pop" aria-live="polite"></div>
   <div id="big" aria-live="assertive"></div>
   <div id="turbo"><span>Turbo</span><i><b></b></i></div>
@@ -42,6 +43,7 @@
     <dt>G B / L J</dt><dd>Skrue til højre og venstre</dd>
     <dt>Q E</dt><dd>Sidelæns salto</dd>
     <dt>Shift</dt><dd>Rul sammen og roter hurtigere</dd>
+    <dt>X</dt><dd>Land på maven (gør ondt på puder)</dd>
     <dt>C</dt><dd>Stjerne</dd>
     <dt>R</dt><dd>Kludedukke</dd>
     <dt>M, H</dt><dd>Lyd, og vis eller skjul styring</dd>
@@ -49,6 +51,7 @@
   <div id="touch">
     <div id="stick"><i></i></div>
     <div id="keys">
+      <button data-k="belly">Mave</button><button data-k="star">Stjerne</button><button data-k="side:1">Side&shy;læns</button>
       <button data-k="flip:-1">Bag&shy;læns</button><button data-k="flip:1">For&shy;læns</button><button data-k="twist:1">Skrue</button>
       <button data-k="rag">Dukke</button><button data-k="tuck">Rul</button><button data-k="jump" class="hop">Hop</button>
     </div>

@@ -1,4 +1,4 @@
-import { Player, emptyInput } from './player.js';
+import { Player, emptyInput, LIVES, HP } from './player.js';
 import { Avatar, PALETTE, LOOK_KEYS, cleanLook } from './avatar.js';
 import { buildScene, DENTS } from './scene.js';
 import { surface, startSlot, FINISH, HALL } from './world.js';
@@ -19,7 +19,7 @@ const me = new Player(onPlayer);
 let avatar = new Avatar(view.scene, '', look);
 
 /* ---------- Løbet ---------- */
-const race = { phase: 'lobby', t0: 0, fins: [], racers: new Set(), deadline: 0 };
+const race = { phase: 'lobby', t0: 0, fins: [], outs: [], racers: new Set(), deadline: 0 };
 const mine = () => race.fins.find((f) => f.pid === net.pid);
 
 const net = new Net({
@@ -28,12 +28,12 @@ const net = new Net({
   ready(snap) {
     if (snap && snap.phase !== 'lobby') {
       race.fins = Array.isArray(snap.fins) ? snap.fins : [];
-      if (snap.phase === 'count' || snap.phase === 'race') begin(Number(snap.wait) || 0, snap.fins);
+      if (snap.phase === 'count' || snap.phase === 'race') begin(Number(snap.wait) || 0, snap.fins, Array.isArray(snap.outs) ? snap.outs : []);
       else race.phase = 'done';
-    } else if (race.phase === 'count' || race.phase === 'race') { race.phase = 'lobby'; me.gate = Infinity; say('Forbindelsen skiftede. Start et nyt løb'); }
+    } else if (race.phase === 'count' || race.phase === 'race') { race.phase = 'lobby'; me.gate = Infinity; revive(); say('Forbindelsen skiftede. Start et nyt løb'); }
     ui();
   },
-  snapshot: () => ({ phase: race.phase, wait: race.t0 - performance.now(), fins: race.fins }),
+  snapshot: () => ({ phase: race.phase, wait: race.t0 - performance.now(), fins: race.fins, outs: race.outs }),
   joined(pid, info) {
     info.look = cleanLook(info.look);
     remotes.set(pid, { info, buf: [], av: new Avatar(view.scene, info.name, info.look), seen: false }); remotes.get(pid).av.group.visible = false;
@@ -46,9 +46,11 @@ const net = new Net({
     if (net.isHost) {
       if (m.t === 'want') hostStart();
       else if (m.t === 'fin') hostFinish(pid, Number(m.time));
+      else if (m.t === 'out') hostOut(pid);
       else if (m.t === 'score') { setScore(pid, m.score); net.relay({ t: 'score', pid, score: Number(m.score) || 0 }, pid); }
     } else if (m.t === 'start') begin(COUNT_MS);
     else if (m.t === 'fin') finished(m.f);
+    else if (m.t === 'out') wentOut(m.o);
     else if (m.t === 'done') endRace();
     else if (m.t === 'score') setScore(m.pid ?? 0, m.score);
   },
@@ -66,15 +68,24 @@ function hostFinish(pid, time) {
   if (!race.deadline) race.deadline = performance.now() + 45000;
   net.send({ t: 'fin', f }); finished(f);
 }
+// Mistet alle tre liv: ude af dette løb, men med igen i det næste
+const isOut = (pid) => race.outs.some((o) => o.pid === pid);
+function hostOut(pid) {
+  if (race.phase !== 'race' || isOut(pid) || race.fins.some((f) => f.pid === pid)) return;
+  const o = { pid, name: pid === net.pid ? name : remotes.get(pid)?.info.name ?? 'Hopper' };
+  net.send({ t: 'out', o }); wentOut(o);
+}
+function wentOut(o) { if (!o || isOut(o.pid)) return; race.outs.push(o); if (o.pid !== net.pid) say(`${o.name} er ude`); ui(); }
+function revive() { if (me.out) me.heal(); health(); }
 // Værten afslutter løbet, når alle er i mål, eller 45 s efter den første
 setInterval(() => {
   if (!net.isHost || race.phase !== 'race') return;
-  const left = [...race.racers].filter((p) => !race.fins.some((f) => f.pid === p));
+  const left = [...race.racers].filter((p) => !isOut(p) && !race.fins.some((f) => f.pid === p));
   if (!left.length || (race.deadline && performance.now() > race.deadline)) { net.send({ t: 'done' }); endRace(); }
 }, 400);
-function begin(wait, fins = []) {
-  race.phase = 'count'; race.t0 = performance.now() + wait; race.fins = [...fins]; race.sent = false; race.beep = 9;
-  me.place(startSlot(net.pid)); me.gate = -0.5; cam.yaw = 0; ui();
+function begin(wait, fins = [], outs = []) {
+  race.phase = 'count'; race.t0 = performance.now() + wait; race.fins = [...fins]; race.outs = [...outs]; race.sent = false; race.beep = 9;
+  me.heal(); health(); me.place(startSlot(net.pid)); me.gate = -0.5; cam.yaw = 0; ui();
 }
 function finished(f) {
   if (!f || race.fins.some((x) => x.pid === f.pid)) return;
@@ -88,14 +99,30 @@ function finished(f) {
   } else say(`${f.name} kom i mål som nr. ${f.place}`);
   ui();
 }
-function endRace() { if (race.phase !== 'race') return; race.phase = 'done'; me.gate = Infinity; ui(); }
+function endRace() { if (race.phase !== 'race') return; race.phase = 'done'; me.gate = Infinity; revive(); ui(); }
 function addScore(n) { me.score += n; net.send({ t: 'score', score: me.score }); }
 
 function onPlayer(type, d) {
   if (!playing) return;
   if (type === 'bounce') sfx.bounce(d.power, d.perfect);
-  else if (type === 'crash') { sfx.crash(); if (d.crash) pop('Av!'); }
+  else if (type === 'crash') { sfx.crash(); }
+  else if (type === 'hurt') { pop(`Av! ${d.dmg} skade`); health(); $('hit').classList.remove('on'); void $('hit').offsetWidth; $('hit').classList.add('on'); }
+  else if (type === 'life') lostLife(d.lives);
   else if (type === 'trick') { sfx.trick(d.combo); pop(d.name + (d.clean ? ', ren landing' : '') + (d.combo > 1 ? `, kombo x${d.combo}` : ''), d.pts); net.send({ t: 'score', score: me.score }); }
+}
+
+let outAt = 0;
+function lostLife(lives) {
+  health(); if (!lives) outAt = performance.now();
+  if (lives) return big(lives === 1 ? '1 liv tilbage' : `${lives} liv tilbage`);
+  big('Ude!', 2200);
+  if (race.phase === 'race') { if (net.isHost) hostOut(net.pid); else net.send({ t: 'out' }); }
+  else setTimeout(() => { if (me.out && race.phase !== 'race') { revive(); say('Du har fået tre nye liv'); } }, 2500);
+}
+function health() {
+  $('hearts').textContent = '♥'.repeat(me.lives) + '♡'.repeat(LIVES - me.lives);
+  $('life').querySelector('b').style.transform = `scaleX(${me.hp / HP})`; $('life').classList.toggle('low', me.hp <= 35);
+  $('life').setAttribute('aria-label', `${me.lives} liv, ${me.hp} procent helbred`);
 }
 
 /* ---------- Visning ---------- */
@@ -111,14 +138,14 @@ function ui() {
   results();
 }
 function results() {
-  if (race.phase === 'done') $('resList').replaceChildren(...race.fins.map((f) => { const li = el('li'); li.append(el('span', `${f.place}.`), el('span', f.name), el('span', `${sec(f.time)} s`), el('span', `${num(f.pid === net.pid ? me.score : remotes.get(f.pid)?.info.score ?? 0)} p`)); return li; }));
+  if (race.phase === 'done') $('resList').replaceChildren(...[...race.fins, ...race.outs].map((f) => { const li = el('li'); li.append(el('span', f.place ? `${f.place}.` : '–'), el('span', f.name), el('span', f.place ? `${sec(f.time)} s` : 'Ude'), el('span', `${num(f.pid === net.pid ? me.score : remotes.get(f.pid)?.info.score ?? 0)} p`)); return li; }));
 }
 function board() {
   const all = [{ pid: net.pid, name, score: me.score, z: me.pos.z, look, me: true }, ...[...remotes].map(([pid, r]) => ({ pid, name: r.info.name, score: r.info.score, z: r.z ?? -5, look: r.info.look }))];
-  const place = (p) => race.fins.find((f) => f.pid === p.pid)?.place ?? 99;
+  const place = (p) => race.fins.find((f) => f.pid === p.pid)?.place ?? (isOut(p.pid) ? 999 : 99);
   if (race.phase === 'lobby') all.sort((a, b) => b.score - a.score); else all.sort((a, b) => place(a) - place(b) || b.z - a.z);
   results();
-  $('board').replaceChildren(...all.map((p, i) => { const li = el('li', null, p.me ? 'me' : ''); li.append(el('span', i + 1), el('span', p.name), el('span', num(p.score))); return li; }));
+  $('board').replaceChildren(...all.map((p, i) => { const li = el('li', null, p.me ? 'me' : ''); li.append(el('span', i + 1), el('span', p.name + (race.phase !== 'lobby' && isOut(p.pid) ? ' (ude)' : '')), el('span', num(p.score))); return li; }));
   const keep = new Set(all.map((p) => p.pid));
   for (const [k, e] of track) if (!keep.has(k)) { e.remove(); track.delete(k); }
   for (const p of all) {
@@ -128,7 +155,7 @@ function board() {
 }
 
 /* ---------- Styring ---------- */
-const keys = new Set(), touch = { x: 0, y: 0, flip: 0, twist: 0, tuck: false, jump: false };
+const keys = new Set(), touch = { x: 0, y: 0, flip: 0, twist: 0, side: 0, tuck: false, star: false, belly: false, jump: false };
 const isTyping = (e) => e.target instanceof HTMLInputElement;
 const press = () => { input.jumpAt = me.t; };
 addEventListener('keydown', (e) => {
@@ -140,7 +167,7 @@ addEventListener('keydown', (e) => {
   else if (e.code === 'KeyM') say(toggleMute() ? 'Lyd fra' : 'Lyd til'); else if (e.code === 'KeyH') document.body.classList.toggle('nohelp');
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
-const release = () => { keys.clear(); Object.assign(touch, { x: 0, y: 0, flip: 0, twist: 0, tuck: false, jump: false }); };
+const release = () => { keys.clear(); Object.assign(touch, { x: 0, y: 0, flip: 0, twist: 0, side: 0, tuck: false, star: false, belly: false, jump: false }); };
 addEventListener('blur', release);
 const cam = { yaw: 0, pitch: 0.3, y: 2, z: 0, x: 0, dragT: -9 };
 function readInput() {
@@ -149,7 +176,7 @@ function readInput() {
   const s = Math.sin(cam.yaw), c = Math.cos(cam.yaw);
   input.mx = s * y - c * x; input.mz = c * y + s * x;
   input.jump = !!k('Space') || touch.jump; input.flip = k('KeyF', 'KeyI') - k('KeyV', 'KeyK') || touch.flip; input.twist = k('KeyB', 'KeyJ') - k('KeyG', 'KeyL') || touch.twist;
-  input.side = k('KeyE') - k('KeyQ'); input.tuck = !!(k('ShiftLeft') || k('ShiftRight')) || touch.tuck; input.star = !!k('KeyC');
+  input.side = k('KeyE') - k('KeyQ') || touch.side; input.tuck = !!(k('ShiftLeft') || k('ShiftRight')) || touch.tuck; input.star = !!k('KeyC') || touch.star; input.belly = !!k('KeyX') || touch.belly;
 }
 $('view').addEventListener('pointerdown', (e) => { if (!playing) return; document.activeElement?.blur?.(); cam.id = e.pointerId; cam.px = e.clientX; cam.py = e.clientY; $('view').setPointerCapture(e.pointerId); });
 $('view').addEventListener('pointermove', (e) => { if (cam.id !== e.pointerId) return; cam.yaw -= (e.clientX - cam.px) * 0.005; cam.pitch = Math.min(1.1, Math.max(-0.05, cam.pitch + (e.clientY - cam.py) * 0.004)); cam.px = e.clientX; cam.py = e.clientY; cam.dragT = performance.now(); });
@@ -193,13 +220,13 @@ $('join').addEventListener('click', () => {
 function play(c) {
   name = $('name').value.trim() || 'Hopper'; store.set('name', name); code = c; history.replaceState(null, '', '#' + c);
   document.activeElement?.blur(); initAudio(); playing = true; document.body.classList.remove('menu'); $('roomCode').textContent = c;
-  me.place(startSlot(Math.floor(Math.random() * 6))); me.score = 0; ui(); net.join(c);
+  me.place(startSlot(Math.floor(Math.random() * 6))); me.score = 0; me.heal(); health(); ui(); net.join(c);
 }
 // Tilbage til startskærmen. De andre spiller videre, og banekoden står klar, hvis man vil ind igen.
 function leave() {
   playing = false; net.leave(); release(); cam.id = null;
-  Object.assign(race, { phase: 'lobby', fins: [], racers: new Set(), deadline: 0, sent: false });
-  me.gate = Infinity; me.score = 0; me.place({ x: 0, y: 1, z: -4.7 }); ui();
+  Object.assign(race, { phase: 'lobby', fins: [], outs: [], racers: new Set(), deadline: 0, sent: false });
+  me.gate = Infinity; me.score = 0; me.heal(); me.place({ x: 0, y: 1, z: -4.7 }); ui();
   clearTimeout(bigT); $('big').textContent = ''; $('pop').replaceChildren();
   $('code').value = code; code = ''; history.replaceState(null, '', location.pathname + location.search);
   $('create').textContent = 'Lav en ny bane'; delete $('create').dataset.join; $('menuError').textContent = '';
@@ -221,7 +248,7 @@ function remoteUpdate(r, now) {
   const a = b[0], c = b[1] ?? a, k = c.t > a.t ? Math.min(1, Math.max(0, (t - a.t) / (c.t - a.t))) : 1;
   const jump = Math.abs(a.j[2] - c.j[2]) > 5;
   for (let i = 0; i < tmp.length; i++) tmp[i] = jump ? c.j[i] : a.j[i] + (c.j[i] - a.j[i]) * k;
-  r.z = (tmp[J.hipL * 3 + 2] + tmp[J.hipR * 3 + 2]) / 2; r.av.update(tmp); r.av.group.visible = true;
+  r.z = (tmp[J.hipL * 3 + 2] + tmp[J.hipR * 3 + 2]) / 2; r.pos = { x: (tmp[J.hipL * 3] + tmp[J.hipR * 3]) / 2, y: tmp[J.hipL * 3 + 1] - 0.92, z: r.z }; r.av.update(tmp); r.av.group.visible = true;
 }
 function dent(j) {
   let lo = 0; for (let i = 1; i < N; i++) if (j[i * 3 + 1] < j[lo * 3 + 1]) lo = i;
@@ -240,10 +267,17 @@ function step(now, dt) {
   else { inp = idle; idle.jump = true; if (me.mode === 'contact') idle.jumpAt = me.t; idle.flip = me.vel.y > 10 && me.airT < 0.3 ? (Math.floor(me.t / 4) % 2 ? 1 : -1) : 0; }
   acc = Math.min(acc + dt, 0.1);
   while (acc >= DT) { me.step(DT, inp); acc -= DT; }
-  if (race.phase === 'race' && !race.sent && me.pos.z >= FINISH) { race.sent = true; const time = now - race.t0; if (net.isHost) hostFinish(net.pid, time); else net.send({ t: 'fin', time }); }
+  if (race.phase === 'race' && !race.sent && !me.out && me.pos.z >= FINISH) { race.sent = true; const time = now - race.t0; if (net.isHost) hostFinish(net.pid, time); else net.send({ t: 'fin', time }); }
+}
+// Er man ude, følger kameraet den forreste, der stadig løber
+function focus() {
+  if (!playing || !me.out || race.phase !== 'race' || performance.now() - outAt < 2400) return me.pos;
+  let best = null;
+  for (const [pid, r] of remotes) if (r.pos && !isOut(pid) && !race.fins.some((f) => f.pid === pid) && !(best?.z > r.z)) best = r.pos;
+  return best ?? me.pos;
 }
 function camera(dt, now) {
-  const p = me.pos, c = view.camera, k = 1 - Math.exp(-dt * 9), ky = 1 - Math.exp(-dt * 5);
+  const p = focus(), c = view.camera, k = 1 - Math.exp(-dt * 9), ky = 1 - Math.exp(-dt * 5);
   if (!playing) {
     const wide = innerWidth > 700, a = Math.sin(now / 5000) * 0.35; cam.x = p.x; cam.z = p.z; cam.y = p.y + 1;
     c.position.set(p.x + Math.sin(a) * 6.5 + (wide ? 1.8 : 0), 2.6 + p.y * 0.4, p.z + Math.cos(a) * 7); c.position.z = Math.max(p.z + 3, c.position.z);
@@ -271,7 +305,7 @@ function frame(now) {
     $('clock').textContent = sec(f ? f.time : race.phase === 'race' ? now - race.t0 : 0);
     $('turbo').classList.toggle('on', me.turbo > 0); $('turbo').querySelector('b').style.transform = `scaleX(${Math.min(1, Math.max(0, me.turbo) / 4)})`;
   }
-  view.render(me.pos.z);
+  view.render(focus().z);
 }
 requestAnimationFrame(frame);
-if (location.hostname === 'localhost') window.__hopla = { me, net, race, remotes, input, step, frame, cam, view, keys };
+if (location.hostname === 'localhost') window.__hopla = { me, net, race, remotes, input, step, frame, focus, cam, view, keys };

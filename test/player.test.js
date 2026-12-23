@@ -28,7 +28,7 @@ test('ét kort tryk giver en hel salto', () => {
   assert.ok(ev.some((e) => e.n === 'trick' && e.name.startsWith('Baglæns salto')), JSON.stringify(ev.slice(-5)));
 });
 test('holder man salto hele tiden, crasher man på et tidspunkt og kommer op igen', () => {
-  const { ev, p } = sim(40, (i, p, t) => { timed(i, p); i.flip = t < 25 ? 1 : 0; });
+  const { ev, p } = sim(40, (i, p, t) => { timed(i, p); i.flip = t < 25 ? 1 : 0; if (p.out) p.heal(); });
   assert.ok(ev.some((e) => e.n === 'crash')); assert.notEqual(p.mode, 'ragdoll');
 });
 test('kludedukken holder sammen', () => {
@@ -46,9 +46,11 @@ test('tilfældig leg bliver inde i hallen og oven på banen', () => {
     timed(i, p);
     if (rnd() < 0.02) { const a = rnd() * 6.28; i.mx = Math.sin(a); i.mz = Math.cos(a); }
     if (rnd() < 0.01) { i.flip = Math.round(rnd() * 2 - 1); i.side = Math.round(rnd() * 2 - 1); i.twist = Math.round(rnd() * 2 - 1); }
+    if (rnd() < 0.004) i.belly = !i.belly;
+    if (p.out) p.heal();
     if (rnd() < 0.0005) i.rag = true;
     assert.ok(p.pos.x >= HALL.x0 && p.pos.x <= HALL.x1 && p.pos.z >= HALL.z0 && p.pos.z <= HALL.z1);
-    assert.ok((p.mode === 'ragdoll' || p.pos.y > surface(p.pos.x, p.pos.z).y - 1.2) && p.pos.y > -1.3 && p.pos.y < 15.5, `y ${p.pos.y} ${p.mode}`);
+    assert.ok((p.mode === 'ragdoll' || p.pos.y + p.low() > surface(p.pos.x, p.pos.z).y - 1.2) && p.pos.y > -2.2 && p.pos.y < 15.5, `y ${p.pos.y} ${p.mode}`);
   });
 });
 // En simpel løber: frem, hold hop, og skift bane hvis den sidder fast
@@ -76,6 +78,29 @@ test('startbommen holder', () => {
 test('et landet trick giver turbo', () => {
   let turbo = 0; sim(16, (i, p) => { timed(i, p); i.flip = p.vel.y > 11 && p.airT < 0.35 ? 1 : 0; turbo = Math.max(turbo, p.turbo); });
   assert.ok(turbo > 1);
+});
+test('mavelanding på dug er sikker, giver point og sender en op at stå igen', () => {
+  const { p, ev } = sim(12, (i, p, t) => { timed(i, p); i.belly = t > 5 && t < 9 && p.vel.y < 0; });
+  const hits = ev.filter((e) => e.n === 'trick' && e.name === 'Mavelanding');
+  assert.ok(hits.length >= 2, JSON.stringify(ev)); assert.ok(!ev.some((e) => e.n === 'hurt' || e.n === 'crash'));
+  assert.ok(Math.abs(Math.sin(p.flip)) < 0.1);
+});
+test('kroppen rører dugen ved mavelanding', () => {
+  let seen = 0; sim(8, (i, p) => { timed(i, p); i.belly = p.vel.y < 0 && p.mode === 'air'; if (p.mode === 'contact' && p.rest && p.ct < 0.02) { seen++; const y = Math.min(...[1, 22, 25, 34].map((k) => p.j[k])); assert.ok(y > -0.3 && y < 0.45, `y=${y}`); } });
+  assert.ok(seen > 0);
+});
+const drop = (x, y, z, flip) => sim(3, (i, p, t) => { if (t === 0) { p.flip = flip; p.wf = 0; } if (p.mode === 'air') { p.flip = flip; } }, { x, y, z });
+test('forkert landing skader, og hårdest på puderne', () => {
+  const mat = drop(0, 5, -4.7, Math.PI), pad = drop(0, 5, -0.8, Math.PI), belly = drop(0, 5, -0.8, Math.PI / 2), foam = drop(-5, 5, 34.5, Math.PI), high = drop(0, 9, -0.8, 0);
+  const dmg = (r) => r.ev.find((e) => e.n === 'hurt')?.dmg ?? 0;
+  assert.ok(dmg(mat) > 15 && dmg(mat) < 50, `${dmg(mat)}`); assert.ok(dmg(pad) > dmg(mat)); assert.ok(dmg(belly) > 0); assert.equal(dmg(foam), 0); assert.ok(dmg(high) > 0);
+});
+test('tre liv, derefter ude, og heal giver dem igen', () => {
+  const ev = [], p = new Player((n, d) => ev.push([n, d])); let n = 0;
+  while (!p.out && n++ < 50) p.hurt(40);
+  assert.equal(n, 9); assert.deepEqual(ev.filter(([k]) => k === 'life').map(([, d]) => d.lives), [2, 1, 0]);
+  const i = emptyInput(); for (let k = 0; k < 600; k++) p.step(DT, i); assert.equal(p.mode, 'ragdoll');
+  p.heal(); for (let k = 0; k < 600; k++) p.step(DT, i); assert.equal(p.mode, 'ground'); assert.equal(p.lives, 3);
 });
 test('tricknavne', () => {
   assert.equal(trickName(-2, 0, 2, false, false), 'Dobbelt baglæns salto med hel skrue');

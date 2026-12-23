@@ -1,15 +1,15 @@
 import { surface, clampX, clampZ } from './world.js';
 import { POSES, BONES, J, N, CENTER, joints, toWorld } from './body.js';
 
-export const G = 16, VMAX = 17;
+export const G = 16, VMAX = 17, LIVES = 3, HP = 100;
 const TAU = Math.PI * 2, R = 0.28, CONTACT = 0.3, STEP_UP = 0.3;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const toward = (v, t, d) => (v < t ? Math.min(t, v + d) : Math.max(t, v - d));
 
-export const emptyInput = () => ({ mx: 0, mz: 0, jump: false, jumpAt: -9, flip: 0, twist: 0, side: 0, tuck: false, star: false, rag: false });
+export const emptyInput = () => ({ mx: 0, mz: 0, jump: false, jumpAt: -9, flip: 0, twist: 0, side: 0, tuck: false, star: false, belly: false, rag: false });
 
 export class Player {
-  // on(navn, data): 'bounce' | 'trick' | 'crash' | 'wall' | 'foam'
+  // on(navn, data): 'bounce' | 'hurt' | 'life' | 'trick' | 'crash' | 'wall' | 'foam'
   constructor(on = () => {}) {
     this.on = on;
     this.pos = { x: 0, y: 1, z: -4.7 }; this.vel = { x: 0, y: 0, z: 0 };
@@ -18,13 +18,25 @@ export class Player {
     this.last = ''; this.groundT = 0; this.blend = 0; this.takeoff = 0; this.jumpUsed = -9;
     this.turbo = 0; this.gate = Infinity;        // gate: startbommens z, Infinity = åben
     this.j = new Float32Array(N * 3); this.from = new Float32Array(N * 3); this.prev = new Float32Array(N * 3);
-    this.resetSpin(); this.build(0);
+    this.heal(); this.resetSpin(); this.build(0);
   }
+  heal() { this.lives = LIVES; this.hp = HP; this.out = false; }
+  hurt(amount) {
+    if (this.out) return;
+    const dmg = Math.min(this.hp, Math.round(amount)); if (dmg <= 0) return;
+    this.hp -= dmg; this.on('hurt', { dmg });
+    if (this.hp > 0) return;
+    this.lives--; this.out = this.lives === 0; if (!this.out) this.hp = HP;
+    if (this.out && this.mode !== 'ragdoll') this.startRagdoll(true);
+    this.on('life', { lives: this.lives });
+  }
+  // På maven er kroppens laveste punkt op til 0,85 m over "fødderne" (pos.y)
+  low() { return Math.cos(this.side) > 0.8 ? 0.85 * Math.max(0, Math.sin(this.flip)) : 0; }
   place(p) {
     Object.assign(this.pos, p); this.vel = { x: 0, y: 0, z: 0 }; this.mode = 'air'; this.yaw = 0;
     this.blend = this.turbo = this.combo = 0; this.last = ''; this.dent = 0; this.resetSpin(); this.build(0);
   }
-  resetSpin() { this.flip = this.side = this.twist = this.wf = this.ws = this.wt = 0; this.starT = this.tuckT = this.airT = 0; }
+  resetSpin() { this.flip = this.side = this.twist = this.wf = this.ws = this.wt = 0; this.starT = this.tuckT = this.airT = this.rest = 0; }
 
   step(dt, inp) {
     this.t += dt;
@@ -52,13 +64,13 @@ export class Player {
   }
 
   move(dt) {
-    const { pos, vel } = this;
+    const { pos, vel } = this, foot = pos.y + this.low();
     for (const a of ['x', 'z']) {
       const v = vel[a]; if (!v) continue;
       const next = pos[a] + v * dt, probe = next + Math.sign(v) * R;
       const s = a === 'x' ? surface(probe, pos.z) : surface(pos.x, probe);
-      if (s.type !== 'slope' && s.y > pos.y + STEP_UP) {
-        const d = s.y - pos.y;
+      if (s.type !== 'slope' && s.y > foot + STEP_UP) {
+        const d = s.y - foot;
         // Kantklatring: når man næsten toppen, trækker man sig op
         if (this.mode === 'air' && d < 0.95 && !this.flip && !this.side) { vel.y = Math.max(vel.y, Math.sqrt(2 * G * d) + 0.4); continue; }
         vel[a] = -v * 0.35;
@@ -74,29 +86,33 @@ export class Player {
     this.best = Math.max(this.best, pos.y);
     // Rotation: slip knappen, og kroppen retter sig selv op ved næste hele omgang
     const fast = inp.tuck ? 1.45 : inp.star ? 0.7 : 1;
-    this.wf = this.spin('flip', this.wf, inp.flip * 7.6 * fast, dt, TAU, 1.3);
+    if (inp.flip) this.rest = 0;
+    if (!inp.flip && (inp.belly || this.rest)) {          // drej ned på maven, eller op at stå igen efter en mavelanding
+      const base = inp.belly ? Math.PI / 2 : 0, goal = base + TAU * Math.round((this.flip - base) / TAU);
+      this.wf = toward(this.wf, clamp((goal - this.flip) * 9, -9, 9), 70 * dt); this.flip += this.wf * dt;
+    } else this.wf = this.spin('flip', this.wf, inp.flip * 7.6 * fast, dt, TAU, 1.3);
     this.ws = this.spin('side', this.ws, inp.side * 7 * fast, dt, TAU, 1.3);
-    this.wt = this.spin('twist', this.wt, inp.twist * 10, dt, Math.PI, 0.7);
+    this.wt = this.spin('twist', this.wt, inp.twist * 10, dt, inp.belly ? TAU : Math.PI, 0.7);
     if (inp.star) this.starT += dt;
     if (inp.tuck) this.tuckT += dt;
     const s = surface(pos.x, pos.z);
-    if (pos.y > s.y || (vel.y > 0 && s.type !== 'slope')) return;
+    const foot = pos.y + this.low();
+    if (foot > s.y || (vel.y > 0 && s.type !== 'slope')) return;
     if (s.type === 'slope') {
       const [nx, ny, nz] = s.n, vn = -(vel.x * nx + vel.y * ny + vel.z * nz);
-      pos.y = s.y;
+      pos.y += s.y - foot;
       if (vn <= 0) return;
-      const ok = this.land(s.type); if (!ok) return;
+      const ok = this.land(s.type, vn); if (!ok) return;
       const k = vn + Math.max(5, Math.min(12, vn * (inp.jump ? 1 : 0.8)));
       vel.x += nx * k; vel.y += ny * k; vel.z += nz * k; pos.y += 0.02;
       this.dent = 0.35; this.takeoff = pos.y;
       this.on('bounce', { power: vn / VMAX });
       return;
     }
-    const vin = -vel.y; pos.y = s.y; vel.y = 0;
-    const type = s.type;
-    if (!this.land(type)) return;
+    const vin = -vel.y, type = s.type; pos.y += s.y - foot; vel.y = 0;
+    if (!this.land(type, vin)) return;
     if (type === 'mat' && (vin > 3 || inp.jump)) {
-      this.mode = 'contact'; this.ct = 0; this.vin = vin; this.base = pos.y;
+      this.mode = 'contact'; this.ct = 0; this.vin = vin; this.base = s.y;
       this.dent = clamp(vin * 0.042, 0.08, 0.7); vel.x *= 0.88; vel.z *= 0.88;
     } else {
       this.mode = 'ground';
@@ -117,14 +133,20 @@ export class Player {
   }
 
   // Returnerer false hvis landingen endte som kludedukke
-  land(type) {
+  land(type, vin) {
     const flips = Math.floor((Math.abs(this.flip) + 0.9) / TAU), sides = Math.floor((Math.abs(this.side) + 0.9) / TAU);
     const halves = Math.floor((Math.abs(this.twist) + 0.6) / Math.PI);
-    const upright = Math.cos(this.flip) * Math.cos(this.side);
-    if (upright < 0.5 && type !== 'foam') { this.combo = 0; this.last = ''; this.startRagdoll(true); return false; }
-    const name = trickName(this.flip > 0 ? flips : -flips, sides, halves, this.starT > 0.35, flips + sides > 0 && this.tuckT > 0.3);
+    const upright = Math.cos(this.flip) * Math.cos(this.side), hard = type === 'pad';
+    const front = this.flip - TAU * Math.round((this.flip - Math.PI / 2) / TAU) - Math.PI / 2;
+    const belly = Math.abs(front) < 0.6 && Math.cos(this.side) > 0.8 && Math.cos(this.twist) > 0.6;
+    if (type !== 'foam' && ((upright < 0.5 && !belly) || (belly && hard))) {
+      this.combo = 0; this.last = ''; this.startRagdoll(true);
+      this.hurt((8 + vin * 1.8) * (hard ? 1.7 : 1)); return false;          // skumgraven er altid blød
+    }
+    if (hard && vin > 13) { this.hurt((vin - 13) * 7 + 5); if (this.out) return false; }
+    const name = trickName(this.flip > 0 ? flips : -flips, sides, halves, this.starT > 0.35, flips + sides > 0 && this.tuckT > 0.3, belly);
     if (name) {
-      let pts = Math.round(100 * flips ** 1.4 + 120 * sides ** 1.4 + 40 * halves ** 1.2) + (this.starT > 0.35 ? 50 : 0);
+      let pts = Math.round(100 * flips ** 1.4 + 120 * sides ** 1.4 + 40 * halves ** 1.2) + (this.starT > 0.35 ? 50 : 0) + (belly ? 60 : 0);
       const clean = upright > 0.95; if (clean) pts += 25;
       if (name === this.last) pts = Math.round(pts / 2); else this.combo = Math.min(8, this.combo + 1);
       this.last = name; pts *= this.combo; this.score += pts;
@@ -134,13 +156,13 @@ export class Player {
     this.yaw += this.twist;
     const keep = (a) => a - Math.round(a / TAU) * TAU;
     const f = keep(this.flip), s = keep(this.side);
-    this.resetSpin(); this.flip = f; this.side = s;
+    this.resetSpin(); this.flip = f; this.side = s; this.rest = belly && type !== 'foam' ? Math.PI / 2 : 0;
     return true;
   }
 
   contact(dt, inp) {
     this.ct += dt; this.settle(dt);
-    this.pos.y = this.base - this.dent * Math.sin(Math.PI * Math.min(1, this.ct / CONTACT));
+    this.pos.y = this.base - this.low() - this.dent * Math.sin(Math.PI * Math.min(1, this.ct / CONTACT));
     if (this.ct < CONTACT) return;
     const hit = this.t - CONTACT;                       // tidspunkt for landing
     const perfect = inp.jumpAt > hit - 0.2 && inp.jumpAt < hit + 0.17 && inp.jumpAt !== this.jumpUsed;
@@ -148,27 +170,28 @@ export class Player {
     let v = this.vin * 0.72;
     if (perfect) v = Math.max(this.vin, 6.5) + 2.3;
     else if (inp.jump) v = this.vin < 10.5 ? Math.min(10.5, Math.max(this.vin, 6) + 1.3) : this.vin * 0.93;
-    v = Math.min(VMAX, v); this.pos.y = this.base; this.dent = 0;
+    v = Math.min(VMAX, this.rest ? Math.max(v, 6) : v); this.pos.y = this.base - this.low(); this.dent = 0;
     if (v < 3.2) { this.mode = 'ground'; return; }
     this.launch(v);
     this.on('bounce', { power: v / VMAX, perfect });
   }
-  launch(v) { this.vel.y = v; this.mode = 'air'; this.takeoff = this.best = this.pos.y; this.airT = 0; this.groundT = 0; this.flip = this.side = 0; }
-  settle(dt) { const k = Math.exp(-16 * dt); this.flip *= k; this.side *= k; }
+  launch(v) { this.vel.y = v; this.mode = 'air'; this.takeoff = this.best = this.pos.y; this.airT = 0; this.groundT = 0; this.side = 0; if (!this.rest) this.flip = 0; }
+  settle(dt) { const k = Math.exp(-16 * dt); this.flip = this.rest + (this.flip - this.rest) * k; this.side *= k; }
 
   ground(dt, inp, moving) {
     this.settle(dt); this.groundT += dt;
     if (this.groundT > 1.2) { this.combo = 0; this.last = ''; }
     const s = surface(this.pos.x, this.pos.z);
-    if (s.type === 'slope' || s.y < this.pos.y - 0.05) { this.mode = 'air'; this.takeoff = this.pos.y; return; }
-    this.pos.y = s.y;
+    if (s.type === 'slope' || s.y < this.pos.y + this.low() - 0.05) { this.mode = 'air'; this.takeoff = this.pos.y; return; }
+    this.pos.y = s.y - this.low();
     if (inp.jump && this.groundT > 0.06) { this.launch(s.type === 'mat' ? 7.6 : 6.9); this.on('bounce', { power: 0.35 }); }
   }
 
   animate(dt, inp, moving) {
     const speed = Math.hypot(this.vel.x, this.vel.z), g = this.mode === 'ground';
     let want = POSES.stand, rate = 14;
-    if (this.mode === 'contact') { want = this.ct < CONTACT * 0.6 ? POSES.crouch : POSES.stand; rate = 18; }
+    if (this.mode !== 'ground' && (this.rest || (inp.belly && !inp.flip))) { want = POSES.belly; rate = 13; }
+    else if (this.mode === 'contact') { want = this.ct < CONTACT * 0.6 ? POSES.crouch : POSES.stand; rate = 18; }
     else if (!g) {
       if (inp.tuck) want = POSES.tuck;
       else if (inp.star) want = POSES.star;
@@ -181,7 +204,7 @@ export class Player {
     for (let i = 0; i < 7; i++) this.pose[i] += (want[i] - this.pose[i]) * k;
     this.run += ((g && moving ? Math.min(1, speed / 4) : 0) - this.run) * k;
     this.phase += speed * dt * 2.9;
-    this.grounded += ((this.mode === 'air' ? 0 : 1) - this.grounded) * (1 - Math.exp(-25 * dt));
+    this.grounded += ((this.mode === 'air' || this.rest ? 0 : 1) - this.grounded) * (1 - Math.exp(-25 * dt));
     this.build(dt);
   }
   build(dt) {
@@ -215,6 +238,7 @@ export class Player {
     while (this.acc >= h - 1e-9) { this.acc -= h; this.ragStep(h, inp); }
     const { j, pos } = this, a = J.hipL * 3, b = J.hipR * 3;
     pos.x = (j[a] + j[b]) / 2; pos.z = (j[a + 2] + j[b + 2]) / 2; pos.y = (j[a + 1] + j[b + 1]) / 2 - 0.3;
+    if (this.out) return;                                // ude af løbet: bliv liggende
     if ((this.rt > 0.9 && this.rspeed < 1.6) || this.rt > 2.2 || (this.rt > 0.6 && this.t - inp.jumpAt < 0.1)) this.recover();
   }
   ragStep(h, inp) {
@@ -270,7 +294,7 @@ export class Player {
 }
 
 const COUNT = ['', '', 'dobbelt ', 'tredobbelt ', 'firdobbelt ', 'femdobbelt '];
-export function trickName(flips, sides, halves, star, tuck) {
+export function trickName(flips, sides, halves, star, tuck, belly) {
   const parts = [], n = Math.abs(flips);
   if (n) parts.push((COUNT[n] ?? `${n}x `) + (flips > 0 ? 'forlæns salto' : 'baglæns salto'));
   if (sides) parts.push((COUNT[sides] ?? `${sides}x `) + 'sidelæns salto');
@@ -279,6 +303,7 @@ export function trickName(flips, sides, halves, star, tuck) {
     else parts.push(halves === 1 ? 'halv skrue' : halves === 2 ? 'hel skrue' : `${String(halves / 2).replace('.', ',')} skrue`);
   }
   if (star) parts.push('stjerne');
+  if (belly) parts.push('mavelanding');
   if (!parts.length) return '';
   const s = parts.length > 1 ? parts.slice(0, -1).join(', ') + ' med ' + parts.at(-1) : parts[0];
   return s[0].toUpperCase() + s.slice(1) + (tuck ? ' (sammenrullet)' : '');

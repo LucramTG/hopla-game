@@ -1,14 +1,14 @@
 import { Player, emptyInput, LIVES, HP } from './player.js';
 import { Avatar, PALETTE, LOOK_KEYS, cleanLook } from './avatar.js';
 import { buildScene, DENTS } from './scene.js';
-import { surface, startSlot, FINISH, HALL } from './world.js';
+import { surface, startSlot, finishSlot, FINISH, HALL } from './world.js';
 import { Net } from './net.js';
 import { N, J } from './body.js';
 import { initAudio, toggleMute, setMusic, setLively, setHall, soundRunning, watchSound, cheer, gasp, sfx } from './audio.js';
 
 const $ = (id) => document.getElementById(id), el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('hopla-' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('hopla-' + k, JSON.stringify(v)); } catch { /* privat browsing */ } } };
-const sec = (ms) => (ms / 1000).toFixed(1).replace('.', ','), num = (n) => Math.round(n).toLocaleString('da-DK');
+const sec = (ms) => (ms / 1000).toFixed(1), nth = (n) => n + (n > 10 && n < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'), num = (n) => Math.round(n).toLocaleString('en-US');
 const LETTERS = 'ABCDEFGHJKLMNPRSTUVXYZ', DT = 1 / 120, COUNT_MS = 3600;
 
 let look = cleanLook(store.get('look', [0, 0, Math.floor(Math.random() * 6), 0])), name = store.get('name', ''), code = '', playing = false;
@@ -30,7 +30,7 @@ const net = new Net({
       race.fins = Array.isArray(snap.fins) ? snap.fins : [];
       if (snap.phase === 'count' || snap.phase === 'race') begin(Number(snap.wait) || 0, snap.fins, Array.isArray(snap.outs) ? snap.outs : []);
       else race.phase = 'done';
-    } else if (race.phase === 'count' || race.phase === 'race') { race.phase = 'lobby'; me.gate = Infinity; revive(); say('Forbindelsen skiftede. Start et nyt løb'); }
+    } else if (race.phase === 'count' || race.phase === 'race') { race.phase = 'lobby'; me.gate = Infinity; revive(); say('The connection changed. Start a new race'); }
     ui();
   },
   snapshot: () => ({ phase: race.phase, wait: race.t0 - performance.now(), fins: race.fins, outs: race.outs }),
@@ -38,7 +38,7 @@ const net = new Net({
     info.look = cleanLook(info.look);
     remotes.set(pid, { info, buf: [], av: new Avatar(view.scene, info.name, info.look), seen: false }); remotes.get(pid).av.group.visible = false;
     if (net.isHost && (race.phase === 'count' || race.phase === 'race')) race.racers.add(pid);
-    if (net.online) say(`${info.name} er med`); ui();
+    if (net.online) say(`${info.name} joined`); ui();
   },
   left(pid) { const r = remotes.get(pid); if (!r) return; r.av.dispose(); remotes.delete(pid); race.racers.delete(pid); ui(); },
   state(pid, j) { const r = remotes.get(pid); if (!r) return; r.buf.push({ t: performance.now(), j }); if (r.buf.length > 30) r.buf.shift(); },
@@ -70,7 +70,7 @@ function hostStart() {
 function hostFinish(pid, time) {
   if (race.phase !== 'race' || race.fins.some((f) => f.pid === pid)) return;
   const now = performance.now() - race.t0; if (!(Math.abs(now - time) < 2500)) time = now;
-  const f = { pid, time, place: race.fins.length + 1, name: pid === net.pid ? name : remotes.get(pid)?.info.name ?? 'Hopper', n: Math.max(race.racers.size, remotes.size + 1) };
+  const f = { pid, time, place: race.fins.length + 1, name: pid === net.pid ? name : remotes.get(pid)?.info.name ?? 'Jumper', n: Math.max(race.racers.size, remotes.size + 1) };
   if (!race.deadline) race.deadline = performance.now() + 45000;
   net.send({ t: 'fin', f }); finished(f);
 }
@@ -78,10 +78,10 @@ function hostFinish(pid, time) {
 const isOut = (pid) => race.outs.some((o) => o.pid === pid);
 function hostOut(pid) {
   if (race.phase !== 'race' || isOut(pid) || race.fins.some((f) => f.pid === pid)) return;
-  const o = { pid, name: pid === net.pid ? name : remotes.get(pid)?.info.name ?? 'Hopper' };
+  const o = { pid, name: pid === net.pid ? name : remotes.get(pid)?.info.name ?? 'Jumper' };
   net.send({ t: 'out', o }); wentOut(o);
 }
-function wentOut(o) { if (!o || isOut(o.pid)) return; race.outs.push(o); if (o.pid !== net.pid) say(`${o.name} er ude`); ui(); }
+function wentOut(o) { if (!o || isOut(o.pid)) return; race.outs.push(o); if (o.pid !== net.pid) say(`${o.name} is out`); ui(); }
 function revive() { if (me.out) me.heal(); health(); }
 // Værten afslutter løbet, når alle er i mål, eller 45 s efter den første
 setInterval(() => {
@@ -99,10 +99,10 @@ function finished(f) {
   if (f.pid === net.pid) {
     const bonus = f.n > 1 ? [500, 300, 200][f.place - 1] ?? 100 : 0;
     const best = store.get('best', 0); if (!best || f.time < best) store.set('best', f.time);
-    big(f.n > 1 ? `Nr. ${f.place}` : 'I mål!'); sfx.finish(); hurray(1);
-    pop(`${sec(f.time)} sekunder${!best || f.time < best ? ', ny personlig rekord' : ''}`, bonus);
+    big(f.n > 1 ? `${nth(f.place)} place` : 'Finished!'); sfx.finish(); hurray(1);
+    pop(`${sec(f.time)} seconds${!best || f.time < best ? ', new personal best' : ''}`, bonus);
     if (bonus) { addScore(bonus); sfx.points(bonus, 1, 0.65); }
-  } else say(`${f.name} kom i mål som nr. ${f.place}`);
+  } else say(`${f.name} finished ${nth(f.place)}`);
   ui();
 }
 function endRace() { if (race.phase !== 'race') return; race.phase = 'done'; me.gate = Infinity; revive(); ui(); }
@@ -114,28 +114,33 @@ function onPlayer(type, d) {
   else if (type === 'crash') { sfx.crash(); if (d.crash) gasp(); }
   else if (type === 'hurt') { pop(`Av! ${d.dmg} skade`); health(); $('hit').classList.remove('on'); void $('hit').offsetWidth; $('hit').classList.add('on'); }
   else if (type === 'life') lostLife(d.lives);
-  else if (type === 'trick') { sfx.points(d.pts, d.combo); hurray(Math.min(1, 0.35 + d.pts / 500)); pop(d.name + (d.clean ? ', ren landing' : '') + (d.combo > 1 ? `, kombo x${d.combo}` : ''), d.pts); net.send({ t: 'score', score: me.score }); }
+  else if (type === 'trick') { sfx.points(d.pts, d.combo); hurray(Math.min(1, 0.35 + d.pts / 500)); pop(d.name + (d.clean ? ', clean landing' : '') + (d.combo > 1 ? `, combo x${d.combo}` : ''), d.pts); net.send({ t: 'score', score: me.score }); }
 }
 
-let outAt = 0, restart = 0;
+let restart = 0;
 const cancelRestart = () => { clearTimeout(restart); restart = 0; };
 function lostLife(lives) {
-  health(); if (!lives) outAt = performance.now();
+  health();
   cancelRestart();
   if (lives) {
-    big(lives === 1 ? '1 liv tilbage' : `${lives} liv tilbage`);
+    big(lives === 1 ? '1 life left' : `${lives} lives left`);
     // Lad faldet ses, og send så spilleren tilbage til start. Uret kører videre.
-    if (!mine()) restart = setTimeout(() => { restart = 0; me.place(startSlot(net.pid)); say('Forfra fra start!'); }, 1300);
+    if (!mine()) restart = setTimeout(() => { restart = 0; me.place(startSlot(net.pid)); say('Back to the start!'); }, 1300);
     return;
   }
-  big('Ude!', 2200);
+  big('Out!', 2200);
+  // Ude af runden: efter faldet venter man ved målstregen på de andre
+  restart = setTimeout(() => {
+    restart = 0; if (race.phase !== 'race' && race.phase !== 'done') return;
+    if (me.out) { me.bench(finishSlot(net.pid), FINISH + 1); say('You are out of this round. Wait here at the finish'); } else me.place(finishSlot(net.pid));
+  }, 2200);
   if (race.phase === 'race') { if (net.isHost) hostOut(net.pid); else net.send({ t: 'out' }); }
-  else setTimeout(() => { if (me.out && race.phase !== 'race') { revive(); say('Du har fået tre nye liv'); } }, 2500);
+  else setTimeout(() => { if (me.out && race.phase !== 'race') { revive(); say('You have three new lives'); } }, 2500);
 }
 function health() {
   $('hearts').textContent = '♥'.repeat(me.lives) + '♡'.repeat(LIVES - me.lives);
   $('life').querySelector('b').style.transform = `scaleX(${me.hp / HP})`; $('life').classList.toggle('low', me.hp <= 35);
-  $('life').setAttribute('aria-label', `${me.lives} liv, ${me.hp} procent helbred`);
+  $('life').setAttribute('aria-label', `${me.lives} lives, ${me.hp} percent health`);
 }
 
 /* ---------- Visning ---------- */
@@ -144,21 +149,21 @@ const say = (t) => { if (playing) pop(t); };
 let bigT; function big(t, ms = 1600) { $('big').textContent = t; clearTimeout(bigT); bigT = setTimeout(() => { $('big').textContent = ''; }, ms); }
 function ui() {
   const busy = race.phase === 'count' || race.phase === 'race', n = remotes.size + 1;
-  setLively(busy); document.body.classList.toggle('racing', race.phase !== 'lobby'); $('startBox').hidden = busy; $('start').textContent = race.phase === 'done' ? 'Nyt løb' : 'Start løb';
-  $('startHint').textContent = n > 1 ? `${n} spillere er klar` : 'Send linket til dine venner, eller løb alene mod uret';
-  if (net.online) { $('status').textContent = n > 1 ? `${n} spillere i banen` : 'Online, venter på spillere'; }
+  setLively(busy); document.body.classList.toggle('racing', race.phase !== 'lobby'); $('startBox').hidden = busy; $('start').textContent = race.phase === 'done' ? 'New race' : 'Start race';
+  $('startHint').textContent = n > 1 ? `${n} players ready` : 'Send the link to your friends, or race the clock alone';
+  if (net.online) { $('status').textContent = n > 1 ? `${n} players on the course` : 'Online, waiting for players'; }
   $('results').hidden = race.phase !== 'done';
   results();
 }
 function results() {
-  if (race.phase === 'done') $('resList').replaceChildren(...[...race.fins, ...race.outs].map((f) => { const li = el('li'); li.append(el('span', f.place ? `${f.place}.` : '–'), el('span', f.name), el('span', f.place ? `${sec(f.time)} s` : 'Ude'), el('span', `${num(f.pid === net.pid ? me.score : remotes.get(f.pid)?.info.score ?? 0)} p`)); return li; }));
+  if (race.phase === 'done') $('resList').replaceChildren(...[...race.fins, ...race.outs].map((f) => { const li = el('li'); li.append(el('span', f.place ? `${f.place}.` : '–'), el('span', f.name), el('span', f.place ? `${sec(f.time)} s` : 'Out'), el('span', `${num(f.pid === net.pid ? me.score : remotes.get(f.pid)?.info.score ?? 0)} p`)); return li; }));
 }
 function board() {
   const all = [{ pid: net.pid, name, score: me.score, z: me.pos.z, look, me: true }, ...[...remotes].map(([pid, r]) => ({ pid, name: r.info.name, score: r.info.score, z: r.z ?? -5, look: r.info.look }))];
   const place = (p) => race.fins.find((f) => f.pid === p.pid)?.place ?? (isOut(p.pid) ? 999 : 99);
   if (race.phase === 'lobby') all.sort((a, b) => b.score - a.score); else all.sort((a, b) => place(a) - place(b) || b.z - a.z);
   results();
-  $('board').replaceChildren(...all.map((p, i) => { const li = el('li', null, p.me ? 'me' : ''); li.append(el('span', i + 1), el('span', p.name + (race.phase !== 'lobby' && isOut(p.pid) ? ' (ude)' : '')), el('span', num(p.score))); return li; }));
+  $('board').replaceChildren(...all.map((p, i) => { const li = el('li', null, p.me ? 'me' : ''); li.append(el('span', i + 1), el('span', p.name + (race.phase !== 'lobby' && isOut(p.pid) ? ' (out)' : '')), el('span', num(p.score))); return li; }));
   const keep = new Set(all.map((p) => p.pid));
   for (const [k, e] of track) if (!keep.has(k)) { e.remove(); track.delete(k); }
   for (const p of all) {
@@ -177,11 +182,11 @@ addEventListener('keydown', (e) => {
   if (e.repeat) return;
   keys.add(e.code);
   if (e.code === 'Space') press(); else if (e.code === 'KeyR') input.rag = true;
-  else if (e.code === 'KeyM') say(toggleMute() ? 'Lyd fra' : 'Lyd til'); else if (e.code === 'KeyN') music(!musicOn); else if (e.code === 'KeyH') document.body.classList.toggle('nohelp');
+  else if (e.code === 'KeyM') say(toggleMute() ? 'Sound off' : 'Sound on'); else if (e.code === 'KeyN') music(!musicOn); else if (e.code === 'KeyH') document.body.classList.toggle('nohelp');
 });
 let musicOn = store.get('music', true) !== false;
 function music(on) { musicOn = on; store.set('music', on); setMusic(on); musicLabel(); }
-function musicLabel() { for (const b of document.querySelectorAll('.music')) { b.textContent = !musicOn ? 'Musik: fra' : soundRunning() ? 'Musik: til' : 'Klik for at starte musikken'; b.classList.toggle('wait', musicOn && !soundRunning()); b.setAttribute('aria-pressed', musicOn && soundRunning()); } }
+function musicLabel() { for (const b of document.querySelectorAll('.music')) { b.textContent = !musicOn ? 'Music: off' : soundRunning() ? 'Music: on' : 'Click to start the music'; b.classList.toggle('wait', musicOn && !soundRunning()); b.setAttribute('aria-pressed', musicOn && soundRunning()); } }
 for (const b of document.querySelectorAll('.music')) {
   let waiting = false; b.addEventListener('pointerdown', () => { waiting = musicOn && !soundRunning(); });
   // Det første klik starter lyden og må ikke samtidig slå musikken fra
@@ -221,8 +226,8 @@ for (const b of document.querySelectorAll('#keys button')) {
 document.addEventListener('contextmenu', (e) => { if (playing) e.preventDefault(); });
 
 /* ---------- Menu ---------- */
-const LABEL = { skin: 'Hud', hair: 'Hår', shirt: 'Trøje', shorts: 'Shorts' };
-const COLOR = { skin: ['Lys', 'Gylden', 'Brun', 'Mørk'], hair: ['Sort', 'Brun', 'Blond', 'Rød'], shirt: ['Rød', 'Blå', 'Gul', 'Grøn', 'Hvid', 'Pink'], shorts: ['Blå', 'Mørkeblå', 'Rød', 'Hvid'] };
+const LABEL = { skin: 'Skin', hair: 'Hair', shirt: 'Shirt', shorts: 'Shorts' };
+const COLOR = { skin: ['Light', 'Golden', 'Brown', 'Dark'], hair: ['Black', 'Brown', 'Blond', 'Red'], shirt: ['Red', 'Blue', 'Yellow', 'Green', 'White', 'Pink'], shorts: ['Blue', 'Navy', 'Red', 'White'] };
 LOOK_KEYS.forEach((k, i) => {
   const f = el('fieldset'), row = el('div', null, 'sw'); f.append(el('legend', LABEL[k]), row);
   PALETTE[k].forEach((c, n) => {
@@ -233,17 +238,17 @@ LOOK_KEYS.forEach((k, i) => {
 });
 $('name').value = name;
 const hash = () => location.hash.slice(1).toUpperCase().replace(/[^A-Z]/g, '').slice(0, 5);
-if (hash().length === 5) { $('code').value = hash(); $('create').textContent = `Hop ind i bane ${hash()}`; $('create').dataset.join = '1'; }
+if (hash().length === 5) { $('code').value = hash(); $('create').textContent = `Join course ${hash()}`; $('create').dataset.join = '1'; }
 $('form').addEventListener('submit', (e) => {
   e.preventDefault(); if (document.activeElement === $('code')) return $('join').click();
   play($('create').dataset.join ? hash() : Array.from(crypto.getRandomValues(new Uint32Array(5)), (n) => LETTERS[n % LETTERS.length]).join(''));
 });
 $('join').addEventListener('click', () => {
-  const c = $('code').value.toUpperCase().trim(); if (!/^[A-Z]{5}$/.test(c)) { $('menuError').textContent = 'Banekoden er på 5 bogstaver.'; return $('code').focus(); }
+  const c = $('code').value.toUpperCase().trim(); if (!/^[A-Z]{5}$/.test(c)) { $('menuError').textContent = 'The course code is 5 letters.'; return $('code').focus(); }
   play(c);
 });
 function play(c) {
-  name = $('name').value.trim() || 'Hopper'; store.set('name', name); code = c; history.replaceState(null, '', '#' + c);
+  name = $('name').value.trim() || 'Jumper'; store.set('name', name); code = c; history.replaceState(null, '', '#' + c);
   document.activeElement?.blur(); initAudio(); setHall(true); playing = true; document.body.classList.remove('menu'); $('roomCode').textContent = c;
   me.place(startSlot(Math.floor(Math.random() * 6))); me.score = 0; me.heal(); health(); ui(); net.join(c);
 }
@@ -254,7 +259,7 @@ function leave() {
   me.gate = Infinity; me.score = 0; me.heal(); me.place({ x: 0, y: 1, z: -4.7 }); ui();
   clearTimeout(bigT); $('big').textContent = ''; $('pop').replaceChildren();
   $('code').value = code; code = ''; history.replaceState(null, '', location.pathname + location.search);
-  $('create').textContent = 'Lav en ny bane'; delete $('create').dataset.join; $('menuError').textContent = '';
+  $('create').textContent = 'Create a new course'; delete $('create').dataset.join; $('menuError').textContent = '';
   document.body.classList.add('menu');
 }
 $('leave').addEventListener('click', leave);
@@ -262,7 +267,7 @@ addEventListener('hashchange', () => { if (hash().length === 5 && hash() !== cod
 $('start').addEventListener('click', () => { $('start').blur(); initAudio(); if (net.isHost) hostStart(); else net.send({ t: 'want' }); });
 $('share').addEventListener('click', async () => {
   $('share').blur(); let ok = true; try { await navigator.clipboard.writeText(location.href); } catch { ok = false; }
-  $('shareText').textContent = ok ? 'Linket er kopieret' : 'Kopiér adressen øverst'; setTimeout(() => { $('shareText').textContent = 'Kopiér link'; }, 2200);
+  $('shareText').textContent = ok ? 'Link copied' : 'Copy the address above'; setTimeout(() => { $('shareText').textContent = 'Copy link'; }, 2200);
 });
 
 /* ---------- Hovedløkke ---------- */
@@ -284,7 +289,7 @@ let last = performance.now(), acc = 0, sendT = 0, boardT = 0;
 function step(now, dt) {
   if (race.phase === 'count') {
     const left = Math.ceil((race.t0 - now) / 1000);
-    if (now >= race.t0) { race.phase = 'race'; me.gate = Infinity; big('Hop!', 900); sfx.go(); hurray(0.7); }
+    if (now >= race.t0) { race.phase = 'race'; me.gate = Infinity; big('Go!', 900); sfx.go(); hurray(0.7); }
     else if (left !== race.beep && left <= 3) { race.beep = left; big(left, 1000); sfx.count(); }
   }
   let inp = input;
@@ -294,15 +299,8 @@ function step(now, dt) {
   while (acc >= DT) { me.step(DT, inp); acc -= DT; }
   if (race.phase === 'race' && !race.sent && !me.out && !restart && me.pos.z >= FINISH) { race.sent = true; const time = now - race.t0; if (net.isHost) hostFinish(net.pid, time); else net.send({ t: 'fin', time }); }
 }
-// Er man ude, følger kameraet den forreste, der stadig løber
-function focus() {
-  if (!playing || !me.out || race.phase !== 'race' || performance.now() - outAt < 2400) return me.pos;
-  let best = null;
-  for (const [pid, r] of remotes) if (r.pos && !isOut(pid) && !race.fins.some((f) => f.pid === pid) && !(best?.z > r.z)) best = r.pos;
-  return best ?? me.pos;
-}
 function camera(dt, now) {
-  const p = focus(), c = view.camera, k = 1 - Math.exp(-dt * 9), ky = 1 - Math.exp(-dt * 5);
+  const p = me.pos, c = view.camera, k = 1 - Math.exp(-dt * 9), ky = 1 - Math.exp(-dt * 5);
   if (!playing) {
     const wide = innerWidth > 700, a = Math.sin(now / 5000) * 0.35; cam.x = p.x; cam.z = p.z; cam.y = p.y + 1;
     c.position.set(p.x + Math.sin(a) * 6.5 + (wide ? 1.8 : 0), 2.6 + p.y * 0.4, p.z + Math.cos(a) * 7); c.position.z = Math.max(p.z + 3, c.position.z);
@@ -322,7 +320,7 @@ function frame(now) {
   const dt = Math.min(0.1, Math.max(0, (now - last) / 1000)); last = now;
   step(now, dt); avatar.update(me.j); dentList.length = 0; dent(me.j);
   for (const r of remotes.values()) { remoteUpdate(r, now); if (r.av.group.visible) dent(r.av.j); }
-  view.crowd.update(now / 1000, dt); view.setDents(dentList); view.barrier.visible = me.gate < 9; camera(dt, now);
+  view.crowd.update(now / 1000, dt); view.setDents(dentList); view.barrier.visible = me.gate < 9; camera(dt, now); view.creatures.update(Date.now() / 1000, view.camera);
   if (playing) {
     if (now - sendT > 48) { sendT = now; net.sendState(me.j); }
     if (now - boardT > 200) { boardT = now; board(); }
@@ -330,7 +328,7 @@ function frame(now) {
     $('clock').textContent = sec(f ? f.time : race.phase === 'race' ? now - race.t0 : 0);
     $('turbo').classList.toggle('on', me.turbo > 0); $('turbo').querySelector('b').style.transform = `scaleX(${Math.min(1, Math.max(0, me.turbo) / 4)})`;
   }
-  view.render(focus().z);
+  view.render(me.pos.z);
 }
 requestAnimationFrame(frame);
-if (location.hostname === 'localhost') window.__hopla = { me, net, race, remotes, input, step, frame, focus, cam, view, keys };
+if (location.hostname === 'localhost') window.__hopla = { me, net, race, remotes, input, step, frame, cam, view, keys };

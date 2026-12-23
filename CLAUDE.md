@@ -4,4 +4,4 @@
 - Push ikke, hvis testene fejler. Sig det i stedet.
 - GitHub Pages udgiver `main` på https://niseik-creator.github.io/hopla/. Tjek efter push, at siden viser den nye version.
 - Repoet skal forblive privat. Filerne i det kan dog hentes fra den offentlige side, så læg aldrig hemmeligheder her.
-- Al tekst i spillet er på dansk.
+- Al tekst i spillet er på engelsk.

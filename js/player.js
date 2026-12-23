@@ -20,7 +20,9 @@ export class Player {
     this.j = new Float32Array(N * 3); this.from = new Float32Array(N * 3); this.prev = new Float32Array(N * 3);
     this.heal(); this.resetSpin(); this.build(0);
   }
-  heal() { this.lives = LIVES; this.hp = HP; this.out = false; }
+  heal() { this.lives = LIVES; this.hp = HP; this.out = this.benched = false; this.minZ = -Infinity; }
+  // Ude af runden: vent i målområdet, uden point og uden at kunne gå tilbage på banen
+  bench(slot, minZ) { this.benched = true; this.minZ = minZ; this.place(slot); }
   hurt(amount) {
     if (this.out) return;
     const dmg = Math.min(this.hp, Math.round(amount)); if (dmg <= 0) return;
@@ -77,7 +79,7 @@ export class Player {
         if (Math.abs(v) > 3) this.on('wall');
       } else pos[a] = next;
     }
-    pos.x = clampX(pos.x, 0.4); pos.z = Math.min(this.gate, clampZ(pos.z, 0.4));
+    pos.x = clampX(pos.x, 0.4); pos.z = Math.max(this.minZ, Math.min(this.gate, clampZ(pos.z, 0.4)));
   }
 
   air(dt, inp) {
@@ -145,8 +147,8 @@ export class Player {
       this.hurt((8 + vin * 1.8) * (hard ? 1.7 : 1)); return false;          // skumgraven er altid blød
     }
     if (hard && vin > 13) { this.hurt((vin - 13) * 7 + 5); if (this.mode === 'ragdoll') return false; }
-    const name = trickName(this.flip > 0 ? flips : -flips, sides, halves, this.starT > 0.35, flips + sides > 0 && this.tuckT > 0.3, belly ? 'mavelanding' : back ? 'ryglanding' : '');
-    if (name) {
+    const name = trickName(this.flip > 0 ? flips : -flips, sides, halves, this.starT > 0.35, flips + sides > 0 && this.tuckT > 0.3, belly ? 'belly landing' : back ? 'back landing' : '');
+    if (name && !this.out) {
       let pts = Math.round(100 * flips ** 1.4 + 120 * sides ** 1.4 + 40 * halves ** 1.2) + (this.starT > 0.35 ? 50 : 0) + (lying ? 60 : 0);
       const clean = upright > 0.95; if (clean) pts += 25;
       if (name === this.last) pts = Math.round(pts / 2); else this.combo = Math.min(8, this.combo + 1);
@@ -239,7 +241,7 @@ export class Player {
     while (this.acc >= h - 1e-9) { this.acc -= h; this.ragStep(h, inp); }
     const { j, pos } = this, a = J.hipL * 3, b = J.hipR * 3;
     pos.x = (j[a] + j[b]) / 2; pos.z = (j[a + 2] + j[b + 2]) / 2; pos.y = (j[a + 1] + j[b + 1]) / 2 - 0.3;
-    if (this.out) return;                                // ude af løbet: bliv liggende
+    if (this.out && !this.benched) return;               // lige slået ud: bliv liggende
     if ((this.rt > 0.9 && this.rspeed < 1.6) || this.rt > 2.2 || (this.rt > 0.6 && this.t - inp.jumpAt < 0.1)) this.recover();
   }
   ragStep(h, inp) {
@@ -262,7 +264,7 @@ export class Player {
     }
     for (let i = 0; i < N * 3; i += 3) {
       const r = i ? 0.08 : 0.14;
-      j[i] = clampX(j[i], r); j[i + 2] = Math.min(this.gate, clampZ(j[i + 2], r));
+      j[i] = clampX(j[i], r); j[i + 2] = Math.max(this.minZ, Math.min(this.gate, clampZ(j[i + 2], r)));
       const s = surface(j[i], j[i + 2]), top = s.y + r;
       if (j[i + 1] >= top) continue;
       if (s.type !== 'slope' && top - j[i + 1] > 0.45 && surface(prev[i], prev[i + 2]).y < s.y - 0.2) {
@@ -294,18 +296,18 @@ export class Player {
   }
 }
 
-const COUNT = ['', '', 'dobbelt ', 'tredobbelt ', 'firdobbelt ', 'femdobbelt '];
+const COUNT = ['', '', 'double ', 'triple ', 'quadruple ', 'quintuple '];
 export function trickName(flips, sides, halves, star, tuck, lying) {
   const parts = [], n = Math.abs(flips);
-  if (n) parts.push((COUNT[n] ?? `${n}x `) + (flips > 0 ? 'forlæns salto' : 'baglæns salto'));
-  if (sides) parts.push((COUNT[sides] ?? `${sides}x `) + 'sidelæns salto');
+  if (n) parts.push((COUNT[n] ?? `${n}x `) + (flips > 0 ? 'front flip' : 'backflip'));
+  if (sides) parts.push((COUNT[sides] ?? `${sides}x `) + 'side flip');
   if (halves) {
-    if (!parts.length) parts.push(`${halves * 180}-graders drejning`);
-    else parts.push(halves === 1 ? 'halv skrue' : halves === 2 ? 'hel skrue' : `${String(halves / 2).replace('.', ',')} skrue`);
+    if (!parts.length) parts.push(`${halves * 180}-degree turn`);
+    else parts.push(halves === 1 ? 'half twist' : halves === 2 ? 'full twist' : `${halves / 2} twist`);
   }
-  if (star) parts.push('stjerne');
+  if (star) parts.push('star');
   if (lying) parts.push(lying);
   if (!parts.length) return '';
-  const s = parts.length > 1 ? parts.slice(0, -1).join(', ') + ' med ' + parts.at(-1) : parts[0];
-  return s[0].toUpperCase() + s.slice(1) + (tuck ? ' (sammenrullet)' : '');
+  const s = parts.length > 1 ? parts.slice(0, -1).join(', ') + ' with ' + parts.at(-1) : parts[0];
+  return s[0].toUpperCase() + s.slice(1) + (tuck ? ' (tucked)' : '');
 }

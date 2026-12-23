@@ -1,6 +1,7 @@
 import * as THREE from '../vendor/three.min.js';
 import { HALL, MATS, BLOCKS, PITS, SLOPES, SLOPE_X, SLOPE, FOAM, FINISH, blockMat } from './world.js';
 import { buildCrowd, STAND } from './crowd.js';
+import { buildCreatures } from './creatures.js';
 import { POSES, joints, J, N } from './body.js';
 
 const RED = '#e8111f', NAVY = '#12203f', WHITE = '#ffffff';
@@ -125,7 +126,7 @@ export function buildScene(canvas) {
   const standMat = new THREE.MeshStandardMaterial({ color: '#1d2f5e', roughness: 0.95 });
   const ad = canvasTex(2048, 128, (g, w, h) => {
     g.fillStyle = '#f4f6ff'; g.fillRect(0, 0, w, h); g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '84px Bungee';
-    ['HOPLA!', 'HEP HEP!', 'HOP HØJERE!', 'KOM SÅ!'].forEach((t, i) => { g.fillStyle = i % 2 ? '#2350b8' : RED; g.fillRect(i * 512, 0, 512, h); g.fillStyle = WHITE; g.fillText(t, i * 512 + 256, 70, 480); });
+    ['HOPLA!', 'GO GO GO!', 'JUMP HIGHER!', 'COME ON!'].forEach((t, i) => { g.fillStyle = i % 2 ? '#2350b8' : RED; g.fillRect(i * 512, 0, 512, h); g.fillStyle = WHITE; g.fillText(t, i * 512 + 256, 70, 480); });
   });
   ad.wrapS = THREE.RepeatWrapping; ad.repeat.x = len / 25.6;
   const adMat = new THREE.MeshStandardMaterial({ map: ad, roughness: 0.8, emissive: WHITE, emissiveMap: ad, emissiveIntensity: 0.45 }), midZ = (HALL.z0 + HALL.z1) / 2;
@@ -137,16 +138,16 @@ export function buildScene(canvas) {
     const posts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.07, 0.5, 0.07), redMat, Math.floor(len / 3)); const q = new THREE.Matrix4();
     for (let i = 0; i < posts.count; i++) posts.setMatrixAt(i, q.makeTranslation(s * (HALL.x1 + 0.08), STAND.y + 0.25, HALL.z0 + 1.5 + i * 3)); posts.frustumCulled = false; scene.add(posts);
   }
-  const crowd = buildCrowd(scene), endMat = new THREE.MeshStandardMaterial({ color: NAVY, roughness: 0.95, emissive: NAVY, emissiveIntensity: 0.6 }), wideX = STAND.outer * 2;
+  const crowd = buildCrowd(scene), creatures = buildCreatures(scene), endMat = new THREE.MeshStandardMaterial({ color: NAVY, roughness: 0.95, emissive: NAVY, emissiveIntensity: 0.6 }), wideX = STAND.outer * 2;
   for (const [z, r] of [[HALL.z0 - 0.05, 0], [HALL.z1 + 0.05, Math.PI]]) { const e = mesh(new THREE.PlaneGeometry(wideX, HALL.h), endMat, false); e.position.set(0, HALL.h / 2, z); e.rotation.y = r; }
 
   const lit = (map) => new THREE.MeshStandardMaterial({ roughness: 0.9, map, emissive: '#ffffff', emissiveMap: map, emissiveIntensity: 0.6 });
   const sign = (text, sub) => lit(canvasTex(1024, 968, (g, w, h) => {
     g.fillStyle = NAVY; g.fillRect(0, 0, w, h); g.textAlign = 'center'; g.fillStyle = RED; g.fillRect(90, 250, w - 180, 250);
-    g.fillStyle = WHITE; g.font = '170px Bungee'; g.fillText(text, w / 2, 435); g.font = '700 48px Rubik'; g.fillText(sub, w / 2, 575);
+    g.fillStyle = WHITE; g.font = '170px Bungee'; g.fillText(text, w / 2, 435, 790); g.font = '700 48px Rubik'; g.fillText(sub, w / 2, 575);
   }));
-  const back = mesh(new THREE.PlaneGeometry(18, HALL.h), sign('HOPLA!', 'Trampolinløb'), false); back.position.set(0, HALL.h / 2, HALL.z0);
-  const front = mesh(new THREE.PlaneGeometry(18, HALL.h), sign('I MÅL!', 'Godt hoppet'), false); front.position.set(0, HALL.h / 2, HALL.z1); front.rotation.y = Math.PI;
+  const back = mesh(new THREE.PlaneGeometry(18, HALL.h), sign('HOPLA!', 'Trampoline Race'), false); back.position.set(0, HALL.h / 2, HALL.z0);
+  const front = mesh(new THREE.PlaneGeometry(18, HALL.h), sign('FINISH!', 'Nice jumping'), false); front.position.set(0, HALL.h / 2, HALL.z1); front.rotation.y = Math.PI;
   mesh(new THREE.PlaneGeometry(wideX, len).rotateX(Math.PI / 2).translate(0, HALL.h, (HALL.z0 + HALL.z1) / 2), dark, false);
 
   // Gitterspær og lamper
@@ -175,14 +176,14 @@ export function buildScene(canvas) {
     });
     const m = mesh(new THREE.BoxGeometry(17.4, 1.45, 0.3), lit(tex)); m.position.set(0, 5.6, z); m.rotation.y = Math.PI;
   };
-  gate(0, 'START', NAVY, '#1c3163'); gate(FINISH, 'MÅL', '#101010', WHITE);
+  gate(0, 'START', NAVY, '#1c3163'); gate(FINISH, 'FINISH', '#101010', WHITE);
   const line = canvasTex(576, 32, (g, w, h) => { for (let x = 0; x < w; x += 16) for (let y = 0; y < h; y += 16) { g.fillStyle = (x + y) / 16 % 2 ? '#111' : WHITE; g.fillRect(x, y, 16, 16); } });
   mesh(new THREE.PlaneGeometry(17.4, 0.96).rotateX(-Math.PI / 2).translate(0, 0.1, FINISH), new THREE.MeshStandardMaterial({ map: line }), false);
   const barrier = mesh(rounded(16, 0.35, 0.25, 0.08).translate(0, 0.75, 0), new THREE.MeshStandardMaterial({ color: '#ffc21a', roughness: 0.5 }));
 
   let w = 0, h = 0, ratio = Math.min(devicePixelRatio, 1.75), slow = 0, prevT = 0;
   return {
-    scene, camera, renderer, barrier, crowd,
+    scene, camera, renderer, barrier, crowd, creatures,
     setDents(list) { dents.value.forEach((v, i) => (list[i] ? v.set(...list[i]) : v.set(0, -99, 0, 0))); },
     render(focusZ) {
       // Sænk opløsningen, hvis maskinen vedvarende ikke kan følge med

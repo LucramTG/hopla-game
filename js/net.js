@@ -20,7 +20,7 @@ export class Net {
   }
   attempt() {
     this.reset(); const gen = this.gen, live = (f) => (...a) => { if (gen === this.gen) f(...a); };
-    this.cb.status('Forbinder…', 'wait');
+    this.cb.status('Connecting…', 'wait');
     if (!window.Peer) return this.retry();
     const peer = this.peer = new window.Peer(PREFIX + this.code);
     this.timer = setTimeout(live(() => this.retry()), 12000);
@@ -34,7 +34,7 @@ export class Net {
   }
   retry() {
     this.tries++; this.reset();
-    this.cb.status(this.tries > 2 ? 'Ingen forbindelse, prøver igen' : 'Forbinder igen…', 'off');
+    this.cb.status(this.tries > 2 ? 'No connection, trying again' : 'Reconnecting…', 'off');
     const gen = this.gen; this.again = setTimeout(() => gen === this.gen && this.attempt(), 400 + Math.random() * 1400 + Math.min(this.tries, 5) * 700);
   }
   asGuest() {
@@ -52,7 +52,7 @@ export class Net {
         this.seen = Date.now();
         if (d instanceof ArrayBuffer) return this.readState(d);
         const m = parse(d); if (!m) return;
-        if (m.t === 'full') { this.reset(); return this.cb.status('Banen er fuld (12 spillere)', 'off'); }
+        if (m.t === 'full') { this.reset(); return this.cb.status('The course is full (12 players)', 'off'); }
         if (m.t === 'welcome') {
           clearTimeout(this.timer); this.tries = 0; this.pid = m.pid; this.online = true;
           for (const p of m.players) this.add(p.pid, p);
@@ -87,7 +87,7 @@ export class Net {
     }));
   }
   add(pid, m) {
-    const info = { name: String(m.name ?? '').slice(0, 14) || 'Hopper', look: m.look, score: Number(m.score) || 0 };
+    const info = { name: String(m.name ?? '').slice(0, 14) || 'Jumper', look: m.look, score: Number(m.score) || 0 };
     this.info.set(pid, info); this.cb.joined(pid, info);
   }
   drop(pid) { if (this.info.delete(pid)) this.cb.left(pid); }

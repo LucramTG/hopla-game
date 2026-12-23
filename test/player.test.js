@@ -25,7 +25,7 @@ test('hold giver middel hop, timing giver højere', () => {
 });
 test('ét kort tryk giver en hel salto', () => {
   const { ev } = sim(16, (i, p) => { timed(i, p); i.flip = p.vel.y > 11 && p.airT < 0.35 && p.mode === 'air' ? -1 : 0; });
-  assert.ok(ev.some((e) => e.n === 'trick' && e.name.startsWith('Baglæns salto')), JSON.stringify(ev.slice(-5)));
+  assert.ok(ev.some((e) => e.n === 'trick' && e.name.startsWith('Backflip')), JSON.stringify(ev.slice(-5)));
 });
 test('holder man salto hele tiden, crasher man på et tidspunkt og kommer op igen', () => {
   const { ev, p } = sim(40, (i, p, t) => { timed(i, p); i.flip = t < 25 ? 1 : 0; if (p.out) p.heal(); });
@@ -82,13 +82,13 @@ test('et landet trick giver turbo', () => {
 });
 test('mavelanding på dug er sikker, giver point og sender en op at stå igen', () => {
   const { p, ev } = sim(12, (i, p, t) => { timed(i, p); i.belly = t > 5 && t < 9 && p.vel.y < 0; });
-  const hits = ev.filter((e) => e.n === 'trick' && e.name === 'Mavelanding');
+  const hits = ev.filter((e) => e.n === 'trick' && e.name === 'Belly landing');
   assert.ok(hits.length >= 2, JSON.stringify(ev)); assert.ok(!ev.some((e) => e.n === 'hurt' || e.n === 'crash'));
   assert.ok(Math.abs(Math.sin(p.flip)) < 0.1);
 });
 test('ryglanding på dug er sikker, giver point og sender en op at stå igen', () => {
   const { p, ev } = sim(12, (i, p, t) => { timed(i, p); i.back = t > 5 && t < 9 && p.vel.y < 0; });
-  const hits = ev.filter((e) => e.n === 'trick' && e.name === 'Ryglanding');
+  const hits = ev.filter((e) => e.n === 'trick' && e.name === 'Back landing');
   assert.ok(hits.length >= 2, JSON.stringify(ev)); assert.ok(!ev.some((e) => e.n === 'hurt' || e.n === 'crash'));
   assert.ok(Math.abs(Math.sin(p.flip)) < 0.1);
 });
@@ -107,7 +107,10 @@ test('tre liv, derefter ude, og heal giver dem igen', () => {
   while (!p.out && n++ < 50) p.hurt(40);
   assert.equal(n, 9); assert.deepEqual(ev.filter(([k]) => k === 'life').map(([, d]) => d.lives), [2, 1, 0]);
   const i = emptyInput(); for (let k = 0; k < 600; k++) p.step(DT, i); assert.equal(p.mode, 'ragdoll');
-  p.heal(); for (let k = 0; k < 600; k++) p.step(DT, i); assert.equal(p.mode, 'ground'); assert.equal(p.lives, 3);
+  p.bench({ x: 0, y: 0.8, z: FINISH + 4.5 }, FINISH + 1); i.mz = -1; i.jump = true; i.flip = 1;
+  for (let k = 0; k < 2400; k++) { p.step(DT, i); assert.ok(p.pos.z >= FINISH + 1 - 0.01); }
+  assert.equal(p.score, 0); assert.ok(p.out);
+  p.heal(); Object.assign(i, emptyInput()); for (let k = 0; k < 900; k++) p.step(DT, i); assert.equal(p.mode, 'ground'); assert.equal(p.lives, 3);
 });
 test('hårdt fald, der koster et liv, vælter figuren og giver nyt helbred', () => {
   const ev = [], p = new Player((n, d) => ev.push([n, d])), i = emptyInput(); p.hp = 5; Object.assign(p.pos, { x: 0, y: 9, z: -0.8 });
@@ -117,6 +120,6 @@ test('hårdt fald, der koster et liv, vælter figuren og giver nyt helbred', () 
   assert.equal(p.mode, 'ground'); assert.ok(Math.abs(p.pos.z + 4.7) < 0.1); assert.equal(p.lives, 2);
 });
 test('tricknavne', () => {
-  assert.equal(trickName(-2, 0, 2, false, false), 'Dobbelt baglæns salto med hel skrue');
+  assert.equal(trickName(-2, 0, 2, false, false), 'Double backflip with full twist');
   assert.equal(trickName(0, 0, 0, false, false), '');
 });

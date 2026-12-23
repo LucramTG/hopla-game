@@ -22,6 +22,6 @@ Den første i banen er vært, og en anden overtager automatisk, hvis værten gå
 
 - `js/world.js`: banens form. Flyt eller tilføj trampoliner, klodser og skumgrave her.
 - `js/player.js`, `js/body.js`: fysik, tricks og kludedukke
-- `js/net.js`: forbindelser, `js/main.js`: løb, styring og skærm, `js/scene.js`: hal og lys, `js/crowd.js`: tilskuere, `js/audio.js`: musik, publikum og effekter
+- `js/net.js`: forbindelser, `js/main.js`: løb, styring og skærm, `js/scene.js`: hal og lys, `js/crowd.js`: tilskuere, `js/creatures.js`: flyvende fantasidyr, `js/audio.js`: musik, publikum og effekter
 - `sounds/`: publikumsoptagelser, kilder og licenser i `sounds/CREDITS.md`
 - `vendor/`, `fonts/`: three.js 0.188, PeerJS 1.5.5, Bungee og Rubik med licenser

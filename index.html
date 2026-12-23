@@ -1,65 +1,65 @@
 <!doctype html>
-<html lang="da">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<title>Hopla! Trampolinløb</title>
-<meta name="description" content="Multiplayer-trampolinløb i 3D. Hop hurtigst i mål, og lav tricks for point.">
+<title>Hopla! Trampoline Race</title>
+<meta name="description" content="Multiplayer 3D trampoline race. Bounce to the finish first and do tricks for points.">
 <meta name="theme-color" content="#0b1530">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23e8111f'/><path d='M5 22q11 7 22 0' stroke='white' stroke-width='3' fill='none' stroke-linecap='round'/><circle cx='16' cy='11' r='5' fill='white'/></svg>">
 <link rel="stylesheet" href="style.css">
 </head>
 <body class="menu">
-<canvas id="view" aria-label="Spillet"></canvas>
+<canvas id="view" aria-label="The game"></canvas>
 
 <main id="menu">
   <h1>Hopla!</h1>
-  <p class="lead">Hop hurtigst i mål. Tricks giver point og turbo.</p>
+  <p class="lead">Bounce to the finish first. Tricks give points and turbo.</p>
   <form id="form" autocomplete="off">
-    <label for="name">Dit navn i spillet</label>
-    <input id="name" maxlength="14" placeholder="Hopper" spellcheck="false">
+    <label for="name">Your name in the game</label>
+    <input id="name" maxlength="14" placeholder="Jumper" spellcheck="false">
     <div id="looks"></div>
-    <button class="pad" id="create" type="submit">Lav en ny bane</button>
-    <div class="join"><input id="code" maxlength="5" placeholder="Banekode" aria-label="Banekode" spellcheck="false" autocapitalize="characters"><button class="pad blue" id="join" type="button">Hop ind</button></div>
+    <button class="pad" id="create" type="submit">Create a new course</button>
+    <div class="join"><input id="code" maxlength="5" placeholder="Course code" aria-label="Course code" spellcheck="false" autocapitalize="characters"><button class="pad blue" id="join" type="button">Join</button></div>
     <p id="menuError" role="alert"></p>
-    <button class="music" type="button" aria-pressed="true">Musik: til</button>
-    <p class="credit">Publikumslyd: <a href="https://commons.wikimedia.org/wiki/File:WWS_FootballAustriavs.Sweden.ogg" target="_blank" rel="noopener">Work With Sounds / Torsten Nilsson</a>, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, klippet til</p>
+    <button class="music" type="button" aria-pressed="true">Music: on</button>
+    <p class="credit">Crowd audio: <a href="https://commons.wikimedia.org/wiki/File:WWS_FootballAustriavs.Sweden.ogg" target="_blank" rel="noopener">Work With Sounds / Torsten Nilsson</a>, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, edited</p>
   </form>
 </main>
 
 <div id="hud">
-  <section id="room"><button id="share" title="Kopiér link til banen"><span id="roomCode"></span><small id="shareText">Kopiér link</small></button><button id="leave">Forlad</button><p id="status" role="status"></p><div id="life" role="img"><span id="hearts"></span><i><b></b></i></div><button id="music" class="music" aria-pressed="true">Musik: til</button></section>
-  <section id="race"><strong id="clock">0,0</strong><div id="track"><i></i></div></section>
-  <ol id="board" aria-label="Stilling"></ol>
+  <section id="room"><button id="share" title="Copy link to the course"><span id="roomCode"></span><small id="shareText">Copy link</small></button><button id="leave">Leave</button><p id="status" role="status"></p><div id="life" role="img"><span id="hearts"></span><i><b></b></i></div><button id="music" class="music" aria-pressed="true">Music: on</button></section>
+  <section id="race"><strong id="clock">0.0</strong><div id="track"><i></i></div></section>
+  <ol id="board" aria-label="Standings"></ol>
   <div id="hit"></div>
   <div id="pop" aria-live="polite"></div>
   <div id="big" aria-live="assertive"></div>
   <div id="turbo"><span>Turbo</span><i><b></b></i></div>
-  <section id="results" hidden><h2>Resultat</h2><ol id="resList"></ol></section>
-  <div id="startBox"><button class="pad" id="start">Start løb</button><p id="startHint"></p></div>
-  <section id="help"><h2>Styring</h2><dl>
-    <dt>Pile / WASD</dt><dd>Løb og styr i luften</dd>
-    <dt>Mellemrum</dt><dd>Hop. Tryk lige når du lander for at komme højere</dd>
-    <dt>F / I</dt><dd>Forlæns salto</dd>
-    <dt>V / K</dt><dd>Baglæns salto</dd>
-    <dt>G B / L J</dt><dd>Skrue til højre og venstre</dd>
-    <dt>Q E</dt><dd>Sidelæns salto</dd>
-    <dt>Shift</dt><dd>Rul sammen og roter hurtigere</dd>
-    <dt>X, Z</dt><dd>Land på maven eller ryggen (gør ondt på puder)</dd>
-    <dt>C</dt><dd>Stjerne</dd>
-    <dt>R</dt><dd>Kludedukke</dd>
-    <dt>M, N, H</dt><dd>Al lyd, musik, og vis eller skjul styring</dd>
+  <section id="results" hidden><h2>Results</h2><ol id="resList"></ol></section>
+  <div id="startBox"><button class="pad" id="start">Start race</button><p id="startHint"></p></div>
+  <section id="help"><h2>Controls</h2><dl>
+    <dt>Arrows / WASD</dt><dd>Run, and steer in the air</dd>
+    <dt>Space</dt><dd>Jump. Press just as you land to go higher</dd>
+    <dt>F / I</dt><dd>Front flip</dd>
+    <dt>V / K</dt><dd>Backflip</dd>
+    <dt>G B / L J</dt><dd>Twist right and left</dd>
+    <dt>Q E</dt><dd>Side flip</dd>
+    <dt>Shift</dt><dd>Tuck to spin faster</dd>
+    <dt>X, Z</dt><dd>Land on your belly or back (hurts on pads)</dd>
+    <dt>C</dt><dd>Star</dd>
+    <dt>R</dt><dd>Ragdoll</dd>
+    <dt>M, N, H</dt><dd>All sound, music, and show or hide controls</dd>
   </dl></section>
   <div id="touch">
     <div id="stick"><i></i></div>
     <div id="keys">
-      <button data-k="belly">Mave</button><button data-k="back">Ryg</button><button data-k="star">Stjerne</button><button data-k="side:1">Side&shy;læns</button>
-      <button data-k="flip:-1">Bag&shy;læns</button><button data-k="flip:1">For&shy;læns</button><button data-k="twist:1">Skrue</button>
-      <button data-k="rag">Dukke</button><button data-k="tuck">Rul</button><button data-k="jump" class="hop">Hop</button>
+      <button data-k="belly">Belly</button><button data-k="back">Back</button><button data-k="star">Star</button><button data-k="side:1">Side flip</button>
+      <button data-k="flip:-1">Back flip</button><button data-k="flip:1">Front flip</button><button data-k="twist:1">Twist</button>
+      <button data-k="rag">Ragdoll</button><button data-k="tuck">Tuck</button><button data-k="jump" class="hop">Jump</button>
     </div>
   </div>
 </div>
-<noscript>Spillet kræver JavaScript.</noscript>
+<noscript>The game needs JavaScript.</noscript>
 <script src="vendor/peerjs.min.js"></script>
 <script type="module" src="js/main.js"></script>
 </body>

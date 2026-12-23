@@ -63,4 +63,5 @@ export function surface(x, z) {
 }
 export const clampX = (x, r) => Math.min(HALL.x1 - r, Math.max(HALL.x0 + r, x));
 export const clampZ = (z, r) => Math.min(HALL.z1 - r, Math.max(HALL.z0 + r, z));
+export const finishSlot = (i) => ({ x: 7 - (i % 6) * 2.8, y: 0.8, z: FINISH + 4.5 + Math.floor(i / 6) * 1.5 });
 export const startSlot = (i) => ({ x: 7 - (i % 6) * 2.8, y: 0.6, z: -4.7 - Math.floor(i / 6) * 1.5 });

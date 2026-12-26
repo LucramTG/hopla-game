@@ -465,7 +465,8 @@ function frame(now) {
   const lit = playing ? fireLevel(me.streak) : 0; fire.update(me.j, lit, dt); if (lit !== burn) { burn = lit; net.send({ t: 'fire', n: lit }); }
   for (const r of remotes.values()) { remoteUpdate(r, now); if (r.burn || r.fire) (r.fire ??= new Fire(view.scene)).update(r.av.j, r.burn, dt); if (r.av.group.visible) dent(r.av.j); }
   for (const c of flock.list) { const r = c.rider !== null && c.rider !== ME && remotes.get(c.rider); if (r?.pos) flock.carry(c, { x: r.pos.x, y: r.pos.y + 0.92, z: r.pos.z }, r.yaw, dt); }
-  confetti.update(dt); view.crowd.update(now / 1000, dt); view.setDents(dentList); view.barrier.visible = me.gate < 9; camera(dt, now); view.creatures.update(flock.t, view.camera); setFireScale(view.renderer.domElement.height);
+  confetti.update(dt); view.crowd.update(now / 1000, dt); view.setDents(dentList); view.barrier.visible = me.gate < 9; view.sign.visible = playing;       // på startskærmen ville skiltet dække for figuren
+  camera(dt, now); view.creatures.update(flock.t, view.camera); setFireScale(view.renderer.domElement.height);
   if (playing) {
     if (now - sendT > 48) { sendT = now; net.sendState(secret ? secret.j : me.j); }
     if (now - boardT > 200) { boardT = now; board(); }

@@ -206,7 +206,7 @@ export function buildScene(canvas, flock) {
 
   let w = 0, h = 0, ratio = Math.min(devicePixelRatio, matchMedia('(pointer: coarse)').matches ? 1.35 : 1.5), slow = 0, prevT = 0;
   return {
-    scene, camera, renderer, barrier, crowd, creatures, setCourse,
+    scene, camera, renderer, barrier, sign: board, crowd, creatures, setCourse,
     // Gør alt klar, mens man er i menuen: baner og effekter bliver tegnet én gang her i stedet for at hakke midt i spillet
     async warm(hidden) {
       const rest = () => new Promise((r) => setTimeout(r, 60));

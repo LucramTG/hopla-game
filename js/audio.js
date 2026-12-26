@@ -45,6 +45,7 @@ export const sfx = {
   roar: () => { for (const [f, d] of [[150, 0], [141, 0.02], [97, 0.05], [203, 0.08]]) tone('sawtooth', f, f * 0.36, 1.3, 0.15, d); hush(1500, 160, 1.3, 0.55); tone('sine', 70, 28, 1.4, 0.5); },
   stomp: (near) => { tone('sine', 70, 26, 0.26, 0.2 + near * 0.7); hush(300, 80, 0.16, 0.06 + near * 0.2); },
   escape: () => [0, 3, 7, 12, 19].forEach((s, i) => tone('triangle', 262 * 2 ** (s / 12), 262 * 2 ** (s / 12), 0.9, 0.16, i * 0.13)),
+  coin: (n = 3) => { for (let i = 0; i < n; i++) { tone('square', 988, 988, 0.07, 0.05, i * 0.1); tone('square', 1319, 1319, 0.26, 0.05, i * 0.1 + 0.06); } },
   count: () => tone('square', 440, 440, 0.16, 0.09), go: () => tone('square', 880, 880, 0.5, 0.1),
   finish: () => [0, 4, 7, 12, 16].forEach((s, i) => tone('triangle', 523 * 2 ** (s / 12), 523 * 2 ** (s / 12), 0.35, 0.2, i * 0.11)),
 };

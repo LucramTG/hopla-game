@@ -8,6 +8,7 @@ export function buildConfetti(scene) {
   for (let i = 0; i < COUNT; i++) { mesh.setColorAt(i, COLORS[i % COLORS.length]); bits.push({ p: new THREE.Vector3(), v: new THREE.Vector3(), a: 0, w: 0, s: 0, wait: 0, floor: 0 }); }
   mesh.frustumCulled = false; mesh.visible = false; scene.add(mesh); let t = LIFE;
   return {
+    mesh,
     fire(x, z) {
       t = 0; mesh.visible = true;
       bits.forEach((b, i) => {

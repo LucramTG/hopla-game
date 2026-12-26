@@ -1,5 +1,6 @@
 import * as THREE from '../vendor/three.min.js';
 import { blockMat } from './world.js';
+import { mergeStatic } from './merge.js';
 import { GRAVE, GRAVE_END } from './secret.js';
 
 // Kirkegården bygges først, når nogen når 50 tricks i træk. view er resultatet fra buildScene.
@@ -72,6 +73,7 @@ export function buildGraveyard(view) {
   add(box(13.6, 0.8, 0.9).translate(0, 6, GRAVE_END), rock);
   sprite(soft('rgba(255,250,225,1)', 'rgba(255,225,150,.5)'), 24, 18, 0, 3, GRAVE_END + 5, { blending: THREE.AdditiveBlending, fog: false });
 
+  mergeStatic(scene);
   const monster = buildMonster(add, soft); scene.add(monster.group);
   return {
     scene, monster,

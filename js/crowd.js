@@ -11,10 +11,10 @@ function person() {
     const g = geo.index ? geo.toNonIndexed() : geo, h = up ? up(g.clone()) : g, a = g.attributes.position, n = g.attributes.normal, b = h.attributes.position;
     for (let i = 0; i < a.count; i++) { pos.push(a.getX(i), a.getY(i), a.getZ(i)); nor.push(n.getX(i), n.getY(i), n.getZ(i)); lift.push(b.getX(i), b.getY(i), b.getZ(i)); part.push(p); }
   };
-  add(new THREE.CylinderGeometry(0.15, 0.13, 0.6, 6, 1, true).translate(0, 0.3, 0), 2);
-  add(new THREE.CylinderGeometry(0.16, 0.2, 0.56, 7).scale(1.15, 1, 0.75).translate(0, 0.86, 0), 0);
-  add(new THREE.IcosahedronGeometry(0.185, 1).translate(0, 1.33, 0), 1);
-  add(new THREE.SphereGeometry(0.2, 7, 4, 0, Math.PI * 2, 0, Math.PI * 0.48).rotateX(-0.55).translate(0, 1.35, -0.015), 2);
+  add(new THREE.CylinderGeometry(0.15, 0.13, 0.6, 5, 1, true).translate(0, 0.3, 0), 2);
+  add(new THREE.CylinderGeometry(0.16, 0.2, 0.56, 6, 1, true).scale(1.15, 1, 0.75).translate(0, 0.86, 0), 0);
+  add(new THREE.SphereGeometry(0.185, 6, 4).translate(0, 1.33, 0), 1);
+  add(new THREE.SphereGeometry(0.2, 6, 2, 0, Math.PI * 2, 0, Math.PI * 0.48).rotateX(-0.55).translate(0, 1.35, -0.015), 2);
   for (const s of [1, -1]) {
     const arm = () => new THREE.BoxGeometry(0.09, 0.52, 0.09).translate(0, -0.26, 0);
     const g = arm().rotateX(-0.5).rotateZ(s * 0.2).translate(s * 0.22, 1.08, 0);

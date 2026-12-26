@@ -2,6 +2,7 @@ import * as THREE from '../vendor/three.min.js';
 import { HALL, MAPS, SLOPE_X, SLOPE, FOAM, FINISH, blockMat } from './world.js';
 import { buildCrowd, STAND } from './crowd.js';
 import { buildCreatures } from './creatures.js';
+import { mergeStatic } from './merge.js';
 import { POSES, joints, J, N } from './body.js';
 
 const RED = '#e8111f', NAVY = '#12203f', WHITE = '#ffffff';
@@ -114,7 +115,7 @@ export function buildScene(canvas, flock) {
     cubes.receiveShadow = true; cubes.frustumCulled = false; if (spots.length) group.add(cubes);
     for (const s of [1, -1])
       for (let z = HALL.z0; z < HALL.z1; z += 3) if (!SLOPES.some((q) => z > q.z0 - 3 && z < q.z1)) mesh(rounded(0.24, 1.7, 2.92, 0.08).translate(s * (HALL.x1 - 0.06), 0, z + 1.5), padMat, false);
-    root = scene; return group;
+    root = scene; mergeStatic(group); return group;
   };
 
   // Vægge: mørkeblå med røde springere, røde puder nederst
@@ -184,18 +185,18 @@ export function buildScene(canvas, flock) {
     const m = mesh(new THREE.BoxGeometry(17.4, 1.45, 0.3), lit(tex)); m.position.set(0, 5.6, z); m.rotation.y = Math.PI;
   };
   // Advarslen under startportalen. Den hænger i alle baner, for den hører til hallen
-  const warning = lit(canvasTex(1024, 420, (g, w, h) => {
-    g.fillStyle = '#ffc21a'; g.fillRect(0, 0, w, h); g.fillStyle = '#111';
-    for (const y of [0, h - 46]) for (let x = -60; x < w; x += 92) { g.beginPath(); g.moveTo(x, y + 46); g.lineTo(x + 46, y + 46); g.lineTo(x + 92, y); g.lineTo(x + 46, y); g.fill(); }
-    g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '116px Bungee'; g.fillText('DO NOT DO', w / 2, 142, 940); g.fillStyle = '#c40a0a'; g.font = '92px Bungee'; g.fillText('50 TRICKS IN A ROW', w / 2, 278, 940);
+  const warning = lit(canvasTex(1536, 512, (g, w, h) => {                       // samme stil som banderne langs siden
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    ['DO NOT DO', '50 TRICKS IN A ROW'].forEach((t, i) => { g.fillStyle = i ? '#2350b8' : RED; g.fillRect(0, i * h / 2, w, h / 2); g.fillStyle = WHITE; g.font = `${i ? 124 : 178}px Bungee`; g.fillText(t, w / 2, (i + 0.55) * h / 2, w - 90); });
   }));
-  const board = mesh(new THREE.BoxGeometry(4.6, 1.89, 0.1), [dark, dark, dark, dark, dark, warning]); board.position.set(0, 3.65, 0);      // siden mod start (-z)
+  const board = mesh(new THREE.BoxGeometry(5.4, 1.8, 0.1), [dark, dark, dark, dark, dark, warning]); board.position.set(0, 3.65, 0);      // siden mod start (-z)
   for (const s of [1, -1]) mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.4, 6), dark).position.set(s * 1.9, 4.75, 0);
   gate(0, 'START', NAVY, '#1c3163'); gate(FINISH, 'FINISH', '#101010', WHITE);
   const line = canvasTex(576, 32, (g, w, h) => { for (let x = 0; x < w; x += 16) for (let y = 0; y < h; y += 16) { g.fillStyle = (x + y) / 16 % 2 ? '#111' : WHITE; g.fillRect(x, y, 16, 16); } });
   mesh(new THREE.PlaneGeometry(17.4, 0.96).rotateX(-Math.PI / 2).translate(0, 0.1, FINISH), new THREE.MeshStandardMaterial({ map: line }), false);
   const barrier = mesh(rounded(16, 0.35, 0.25, 0.08).translate(0, 0.75, 0), new THREE.MeshStandardMaterial({ color: '#ffc21a', roughness: 0.5 }));
 
+  mergeStatic(scene, new Set([barrier]));
   // Banerne bygges, første gang de skal bruges
   const courses = new Map(); let shown = null;
   const setCourse = (i) => {
@@ -203,9 +204,16 @@ export function buildScene(canvas, flock) {
     if (shown) shown.visible = false; shown = courses.get(m); shown.visible = true; scene.fog.color.set(m.fog); hemi.color.set(m.sky);
   };
 
-  let w = 0, h = 0, ratio = Math.min(devicePixelRatio, 1.75), slow = 0, prevT = 0;
+  let w = 0, h = 0, ratio = Math.min(devicePixelRatio, matchMedia('(pointer: coarse)').matches ? 1.35 : 1.5), slow = 0, prevT = 0;
   return {
     scene, camera, renderer, barrier, crowd, creatures, setCourse,
+    // Gør alt klar, mens man er i menuen: baner og effekter bliver tegnet én gang her i stedet for at hakke midt i spillet
+    async warm(hidden) {
+      const rest = () => new Promise((r) => setTimeout(r, 60));
+      for (const m of MAPS) if (!courses.has(m)) { await rest(); const g = buildCourse(m); g.visible = false; courses.set(m, g); scene.add(g); }
+      await renderer.compileAsync(scene, camera);
+      for (const o of [...hidden, ...courses.values()]) { await rest(); if (o.visible) continue; o.visible = true; renderer.render(scene, camera); o.visible = false; renderer.render(scene, camera); }
+    },
     setDents(list) { dents.value.forEach((v, i) => (list[i] ? v.set(...list[i]) : v.set(0, -99, 0, 0))); },
     // Trampoliner til en anden scene, med samme bevægelige dug
     addMats(to, mats, color, line) { const c = cloth({ map: weave, color, emissive: color, emissiveIntensity: 0.12 }), l = cloth({ color: line, emissive: line, emissiveIntensity: 0.5, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }); mats.forEach((m, i) => addMat(m, i, c, l, to)); },
@@ -213,7 +221,7 @@ export function buildScene(canvas, flock) {
       // Sænk opløsningen, hvis maskinen vedvarende ikke kan følge med
       const t = performance.now(), ms = t - prevT; prevT = t;
       if (ms < 200) slow = Math.max(0, slow + (ms > 22 ? 1 : -1));
-      if (slow > 90 && ratio > 0.8) { ratio = Math.max(0.8, ratio * 0.8); slow = 0; w = 0; }
+      if (slow > 40 && ratio > 0.7) { ratio = Math.max(0.7, ratio * 0.82); slow = 0; w = 0; }
       if (canvas.clientWidth !== w || canvas.clientHeight !== h) {
         w = canvas.clientWidth; h = canvas.clientHeight;
         renderer.setPixelRatio(ratio); renderer.setSize(w, h, false);

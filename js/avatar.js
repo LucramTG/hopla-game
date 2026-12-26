@@ -1,5 +1,7 @@
 import * as THREE from '../vendor/three.min.js';
 import { J, N } from './body.js';
+import { ITEMS, cleanWear } from './shop.js';
+import { buildItem } from './wear.js';
 
 export const PALETTE = {
   skin: ['#f6cfae', '#e3ac82', '#b97a50', '#7d4d31'],
@@ -8,6 +10,8 @@ export const PALETTE = {
   shorts: ['#2350b8', '#14203c', '#f0202d', '#f5f7ff'],
 };
 export const LOOK_KEYS = Object.keys(PALETTE);
+// Udseende plus tilbehør, sådan som det sendes til de andre
+export const cleanOutfit = (l) => [...cleanLook(l), ...cleanWear(Array.isArray(l) ? l.slice(4) : null)];
 export const cleanLook = (l) => LOOK_KEYS.map((k, i) => (Number.isInteger(l?.[i]) && l[i] >= 0 && l[i] < PALETTE[k].length ? l[i] : 0));
 
 const cap = (r, len) => new THREE.CapsuleGeometry(r, len, 5, 12);
@@ -51,6 +55,12 @@ export class Avatar {
     }
     this.feet = [[mk('foot', col.skin), J.knL, J.ftL], [mk('foot', col.skin), J.knR, J.ftR]];
     if (name) { this.label = label(name); this.group.add(this.label); }
+    this.worn = []; this.wear(look.slice(4));
+  }
+  // Tre tal: hat, ansigt og ryg, se packWear i shop.js
+  wear(list) {
+    for (const g of this.worn) { g.removeFromParent(); g.traverse((o) => o.geometry?.dispose()); }
+    this.worn = cleanWear(list).flatMap((n, i) => { if (!n) return []; const g = buildItem(ITEMS[n - 1].id); (i === 2 ? this.torso : this.head).add(g); return [g]; });
   }
   move(scene) { this.scene.remove(this.group); this.scene = scene; scene.add(this.group); }
   basis(obj) { M.makeBasis(X1, Y1, Z1); obj.quaternion.setFromRotationMatrix(M); }
@@ -72,10 +82,11 @@ export class Avatar {
       if (Z1.lengthSq() < 0.01) Z1.set(Y1.y, -Y1.x, 0.01);
       Z1.normalize(); X1.crossVectors(Y1, Z1); m.position.copy(b); this.basis(m);
     }
-    if (this.label) this.label.position.set(j[0], Math.max(j[1], hy) + 0.5, j[2]);
+    const t = performance.now() / 1000; for (const g of this.worn) g.userData.tick?.(t);
+    if (this.label) this.label.position.set(j[0], Math.max(j[1], hy) + (this.worn.length ? 0.78 : 0.5), j[2]);
   }
   dispose() {
-    this.scene.remove(this.group); this.mats.forEach((m) => m.dispose());
+    this.wear(null); this.scene.remove(this.group); this.mats.forEach((m) => m.dispose());
     if (this.label) { this.label.material.map.dispose(); this.label.material.dispose(); }
   }
 }

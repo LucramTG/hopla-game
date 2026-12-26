@@ -1,5 +1,7 @@
 import { Player, emptyInput, LIVES, HP } from './player.js';
-import { Avatar, PALETTE, LOOK_KEYS, cleanLook } from './avatar.js';
+import { Avatar, PALETTE, LOOK_KEYS, cleanLook, cleanOutfit } from './avatar.js';
+import { Wallet, ITEMS, ESCAPE, stock, packWear, cleanWear } from './shop.js';
+import { thumbnail } from './wear.js';
 import { buildScene, DENTS } from './scene.js';
 import { surface, startSlot, finishSlot, FINISH, MAPS, map, useMap, setRace, pickMap } from './world.js';
 import { Chase, GRAVE, GRAVE_START, SECRET, fireLevel } from './secret.js';
@@ -24,7 +26,8 @@ const flock = new Flock((i, v, top) => { sfx.creature(top); net.send({ t: 'poke'
 const view = buildScene($('view'), flock);
 const input = emptyInput(), idle = emptyInput(), remotes = new Map(), track = new Map();
 const me = new Player(onPlayer);
-let avatar = new Avatar(view.scene, '', look);
+const wallet = new Wallet(store), outfit = () => [...look, ...packWear(wallet.wear)];
+let avatar = new Avatar(view.scene, '', outfit());
 
 /* ---------- Banerne ---------- */
 let course = -1;
@@ -38,7 +41,7 @@ const mine = () => race.fins.find((f) => f.pid === net.pid);
 
 const net = new Net({
   status: (t, s) => { $('status').textContent = t; $('status').dataset.s = s; },
-  hello: () => ({ name, look, score: me.score }),
+  hello: () => ({ name, look: outfit(), score: me.score }),
   ready(snap) {
     if (Number.isFinite(snap?.clock)) skew = snap.clock - Date.now();
     if (setCourse(snap?.map) && !secret) me.place(startSlot(net.pid));
@@ -53,7 +56,7 @@ const net = new Net({
   },
   snapshot: () => ({ map: course, phase: race.phase, wait: race.t0 - performance.now(), fins: race.fins, outs: race.outs, clock: Date.now() + skew, rides: flock.list.flatMap((c, i) => (c.rider === null ? [] : [[i, c.rider === ME ? net.pid : c.rider]])) }),
   joined(pid, info) {
-    info.look = cleanLook(info.look);
+    info.look = cleanOutfit(info.look);
     remotes.set(pid, { info, buf: [], av: new Avatar(view.scene, info.name, info.look), fire: null, burn: 0, seen: false }); remotes.get(pid).av.group.visible = false;
     if (net.isHost && (race.phase === 'count' || race.phase === 'race')) race.racers.add(pid);
     if (net.online) say(`${info.name} joined`); ui();
@@ -63,6 +66,7 @@ const net = new Net({
   msg(pid, m) {
     if (m.t === 'poke') { if (flock.poke(m.i, m.v) && net.isHost) net.relay({ t: 'poke', i: m.i, v: m.v }, pid); return; }
     if (m.t === 'ride') { const who = net.isHost ? pid : m.pid ?? 0; if (remotes.has(who)) otherRode(who, m.i, !!m.on); if (net.isHost) net.relay({ t: 'ride', i: m.i, on: !!m.on, pid }, pid); return; }
+    if (m.t === 'wear') { const who = net.isHost ? pid : m.pid ?? 0, r = remotes.get(who), w = cleanWear(m.w); if (r) { r.info.look = [...r.info.look.slice(0, 4), ...w]; r.av.wear(w); } if (net.isHost) net.relay({ t: 'wear', w, pid }, pid); return; }
     if (m.t === 'fire') { const who = net.isHost ? pid : m.pid ?? 0, r = remotes.get(who), n = [0, 1, 2].includes(m.n) ? m.n : 0; if (r) r.burn = n; if (net.isHost) net.relay({ t: 'fire', n, pid }, pid); return; }
     if (net.isHost) {
       if (m.t === 'want') hostStart();
@@ -113,7 +117,7 @@ setInterval(() => {
 }, 400);
 function begin(wait, fins = [], outs = []) {
   race.phase = 'count'; race.t0 = performance.now() + wait; race.fins = [...fins]; race.outs = [...outs]; race.sent = false; race.beep = 9;
-  leaveSecret(); cancelRestart(); me.heal(); health(); me.place(startSlot(net.pid)); me.gate = -0.5; cam.yaw = 0; ui();
+  closeShop(); leaveSecret(); cancelRestart(); me.heal(); health(); me.place(startSlot(net.pid)); me.gate = -0.5; cam.yaw = 0; ui();
 }
 function finished(f) {
   if (!f || race.fins.some((x) => x.pid === f.pid)) return;
@@ -123,6 +127,7 @@ function finished(f) {
     const best = store.get(bestKey(), 0); if (!best || f.time < best) store.set(bestKey(), f.time);
     big(f.n > 1 ? `${nth(f.place)} place` : 'Finished!'); sfx.finish(); hurray(1); confetti.fire(me.pos.x, me.pos.z);
     pop(`${sec(f.time)} seconds${!best || f.time < best ? ', new personal best on this map' : ''}`, bonus);
+    earn(wallet.finish(f.place, f.n));
     if (bonus) { addScore(bonus); sfx.points(bonus, 1, 0.65); }
   } else say(`${f.name} finished ${nth(f.place)}`);
   ui();
@@ -180,6 +185,44 @@ function health() {
   $('life').setAttribute('aria-label', `${me.lives} lives, ${me.hp} percent health`);
 }
 
+/* ---------- Butikken ---------- */
+const shop = $('shop'), pictures = new Map(); let stocked = '';
+// Varebillederne tegnes et ad gangen, så spillet ikke hakker, når butikken åbner
+const queue = new Map(); let drawing = 0;
+function picture(img, i) {
+  if (pictures.has(i)) { img.src = pictures.get(i); return; }
+  queue.set(i, [...(queue.get(i) ?? []), img]); drawing ||= setTimeout(draw, 30);
+}
+async function draw() {
+  const i = queue.keys().next().value; if (!i) { drawing = 0; return; }
+  try { pictures.set(i, await thumbnail(view.renderer, i, 160)); for (const m of queue.get(i)) m.src = pictures.get(i); } catch { /* varen kan stadig købes uden billede */ }
+  queue.delete(i); drawing = setTimeout(draw, 20);
+}
+function purse() { for (const e of document.querySelectorAll('.coins')) e.textContent = num(wallet.coins); }
+function earn(n) { purse(); say(`+${num(n)} coins`); setTimeout(() => sfx.coin(n >= ESCAPE ? 8 : 3), 500); }
+function dressed() { const w = packWear(wallet.wear); avatar.wear(w); net.send({ t: 'wear', w }); fillShop(); }
+function card(item, label, cls, off, act) {
+  const li = el('li', null, wallet.wear[item.slot] === item.id ? 'on' : ''), img = el('img'), b = el('button', label, cls); picture(img, item); img.alt = ''; b.type = 'button'; b.disabled = off; b.dataset.id = item.id; b.setAttribute('aria-label', `${label}: ${item.name}`);
+  b.addEventListener('click', act); li.append(img, el('span', item.name), b); return li;
+}
+const wearCard = (i) => { const on = wallet.wear[i.slot] === i.id; return card(i, on ? 'Take off' : 'Wear', 'wear', false, () => { wallet.put(i.id, !on); dressed(); }); };
+function fillShop() {
+  const { items } = stock(Date.now()), owned = wallet.owned, focus = document.activeElement?.dataset?.id, box = document.activeElement?.closest?.('ul')?.id; stocked = items.map((i) => i.id).join(); purse();
+  $('stock').replaceChildren(...items.map((i) => (owned.includes(i.id) ? card(i, 'Owned', '', true, null) : card(i, wallet.coins < i.price ? `Need ${num(i.price)}` : `Buy for ${num(i.price)}`, '', wallet.coins < i.price, () => { if (wallet.buy(i.id, Date.now())) { sfx.coin(2); dressed(); } else fillShop(); }))));
+  $('closet').replaceChildren(...(owned.length ? ITEMS.filter((i) => owned.includes(i.id)).map(wearCard) : [el('li', 'Nothing yet. Things you buy show up here.', 'none')]));
+  if (focus) (box && $(box).querySelector(`[data-id="${focus}"]:not(:disabled)`) || $('closet').querySelector(`[data-id="${focus}"]`))?.focus();
+}
+function tickShop() { if (shop.hidden) return; const { items, left } = stock(Date.now()), s = Math.ceil(left / 1000); $('restock').textContent = `New accessories in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; if (items.map((i) => i.id).join() !== stocked) fillShop(); }
+function openShop() { release(); shop.hidden = false; fillShop(); tickShop(); $('shopClose').focus(); }
+function closeShop() { if (shop.hidden) return; shop.hidden = true; document.activeElement?.blur?.(); }
+setInterval(tickShop, 500); purse();
+$('shopOpen').addEventListener('click', openShop); $('shopClose').addEventListener('click', closeShop);
+shop.addEventListener('click', (e) => { if (e.target === shop) closeShop(); });
+shop.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') return closeShop(); if (e.key !== 'Tab') return;
+  const all = [...shop.querySelectorAll('button:not(:disabled)')], end = e.shiftKey ? all[0] : all.at(-1); if (document.activeElement === end) { e.preventDefault(); (e.shiftKey ? all.at(-1) : all[0]).focus(); }
+});
+
 /* ---------- Tricks i træk: ild på fødderne og den hemmelige kirkegård ---------- */
 let secret = null, grave = null, burn = 0; const fire = new Fire(view.scene), confetti = buildConfetti(view.scene), dark = $('dark');
 function streak(n) {
@@ -191,11 +234,12 @@ const tell = (text) => { dark.firstElementChild.textContent = text; dark.classLi
 const later = (ms, f) => { const s = secret; setTimeout(() => { if (secret === s) f(); }, ms); };
 // Skærmen bliver sort, teksten dukker op, og imens bygges kirkegården. De andre ser en forsvinde fra banen.
 function startSecret() {
+  closeShop();
   const j = Float32Array.from(me.j); for (let i = 1; i < j.length; i += 3) j[i] -= 60;
   secret = { phase: 'dark', j, z: me.pos.z, lives: me.lives, hp: me.hp, chase: null, beat: 0 };
   cancelRestart(); setTune(3); setHall(false); sfx.doom(); $('pop').replaceChildren(); $('trick').replaceChildren(); $('big').textContent = ''; dark.className = 'on';
   later(900, () => tell('u were not supposed to come this far'));
-  later(1700, () => { grave ??= buildGraveyard(view); });
+  later(1700, () => { grave ??= buildGraveyard(view); view.renderer.compileAsync(grave.scene, view.camera); });
   later(4800, () => {
     useMap(GRAVE); me.heal(); health(); me.place(GRAVE_START); me.gate = -1; avatar.move(grave.scene); fire.move(grave.scene); document.body.classList.add('secret');
     secret.phase = 'chase'; secret.chase = new Chase(); cam.yaw = Math.PI; cam.pitch = 0.12; setTune(2); sfx.roar(); dark.className = ''; $('chase').hidden = false;
@@ -206,7 +250,7 @@ function endSecret(won) {
   if (secret?.phase !== 'chase') return;
   secret.phase = 'end'; setTune(3); if (won) sfx.escape(); else sfx.roar();
   later(won ? 500 : 250, () => { dark.className = 'on'; tell(won ? 'you got away... this time' : 'it got you'); });
-  later(2900, () => { leaveSecret(); me.place(startSlot(net.pid)); cam.yaw = 0; cam.pitch = 0.3; say('Back to the start!'); });
+  later(2900, () => { leaveSecret(); me.place(startSlot(net.pid)); cam.yaw = 0; cam.pitch = 0.3; say('Back to the start!'); if (won) earn(wallet.earn(ESCAPE)); });
 }
 // Tilbage til hallen uden at flytte spilleren: bruges også, når et nyt løb begynder, eller man går
 function leaveSecret() {
@@ -268,7 +312,7 @@ const keys = new Set(), touch = { x: 0, y: 0, flip: 0, twist: 0, side: 0, tuck: 
 const isTyping = (e) => e.target instanceof HTMLInputElement;
 const press = () => { input.jumpAt = me.t; };
 addEventListener('keydown', (e) => {
-  if (!playing || isTyping(e) || e.metaKey || e.ctrlKey) return;
+  if (!playing || !shop.hidden || isTyping(e) || e.metaKey || e.ctrlKey) return;
   if (/^(Space|Arrow)/.test(e.code)) e.preventDefault();
   if (e.repeat) return;
   keys.add(e.code);
@@ -323,7 +367,7 @@ LOOK_KEYS.forEach((k, i) => {
   const f = el('fieldset'), row = el('div', null, 'sw'); f.append(el('legend', LABEL[k]), row);
   PALETTE[k].forEach((c, n) => {
     const l = el('label'), r = el('input'), s = el('span'); r.type = 'radio'; r.name = k; r.checked = look[i] === n; r.setAttribute('aria-label', COLOR[k][n]); s.style.background = c;
-    r.addEventListener('change', () => { look[i] = n; store.set('look', look); avatar.dispose(); avatar = new Avatar(view.scene, '', look); }); l.append(r, s); row.append(l);
+    r.addEventListener('change', () => { look[i] = n; store.set('look', look); avatar.dispose(); avatar = new Avatar(view.scene, '', outfit()); }); l.append(r, s); row.append(l);
   });
   $('looks').append(f);
 });
@@ -345,7 +389,7 @@ function play(c) {
 }
 // Tilbage til startskærmen. De andre spiller videre, og banekoden står klar, hvis man vil ind igen.
 function leave() {
-  leaveSecret(); playing = false; cancelRestart(); setHall(false); initAudio(); net.leave(); release(); cam.id = null;
+  closeShop(); leaveSecret(); playing = false; cancelRestart(); setHall(false); initAudio(); net.leave(); release(); cam.id = null;
   Object.assign(race, { phase: 'lobby', fins: [], outs: [], racers: new Set(), deadline: 0, sent: false });
   me.gate = Infinity; me.score = 0; me.heal(); me.place({ x: 0, y: 1, z: -4.7 }); ui();
   clearTimeout(bigT); $('big').textContent = ''; $('pop').replaceChildren(); $('trick').replaceChildren(); confetti.stop();
@@ -433,4 +477,5 @@ function frame(now) {
   if (secret?.chase) { grave.update(now / 1000, me.pos.z, secret.chase); view.render(me.pos.z, grave.scene); } else view.render(me.pos.z);
 }
 requestAnimationFrame(frame);
-if (location.hostname === 'localhost') window.__hopla = { me, net, race, remotes, input, step, frame, cam, view, keys, flock, streak, confetti, showTrick, setCourse, get course() { return course; }, get secret() { return secret; }, get grave() { return grave; } };
+setTimeout(async () => { try { await view.warm([confetti.mesh, fire.points]); for (const i of stock(Date.now()).items) picture(new Image(), i); } catch { /* spillet virker også uden forberedelse */ } }, 400);
+if (location.hostname === 'localhost') window.__hopla = { me, net, race, remotes, input, step, frame, cam, view, keys, flock, streak, confetti, showTrick, wallet, avatar: () => avatar, endSecret, setCourse, get course() { return course; }, get secret() { return secret; }, get grave() { return grave; } };

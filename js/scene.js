@@ -183,6 +183,14 @@ export function buildScene(canvas, flock) {
     });
     const m = mesh(new THREE.BoxGeometry(17.4, 1.45, 0.3), lit(tex)); m.position.set(0, 5.6, z); m.rotation.y = Math.PI;
   };
+  // Advarslen under startportalen. Den hænger i alle baner, for den hører til hallen
+  const warning = lit(canvasTex(1024, 420, (g, w, h) => {
+    g.fillStyle = '#ffc21a'; g.fillRect(0, 0, w, h); g.fillStyle = '#111';
+    for (const y of [0, h - 46]) for (let x = -60; x < w; x += 92) { g.beginPath(); g.moveTo(x, y + 46); g.lineTo(x + 46, y + 46); g.lineTo(x + 92, y); g.lineTo(x + 46, y); g.fill(); }
+    g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '116px Bungee'; g.fillText('DO NOT DO', w / 2, 142, 940); g.fillStyle = '#c40a0a'; g.font = '92px Bungee'; g.fillText('50 TRICKS IN A ROW', w / 2, 278, 940);
+  }));
+  const board = mesh(new THREE.BoxGeometry(4.6, 1.89, 0.1), [dark, dark, dark, dark, dark, warning]); board.position.set(0, 3.65, 0);      // siden mod start (-z)
+  for (const s of [1, -1]) mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.4, 6), dark).position.set(s * 1.9, 4.75, 0);
   gate(0, 'START', NAVY, '#1c3163'); gate(FINISH, 'FINISH', '#101010', WHITE);
   const line = canvasTex(576, 32, (g, w, h) => { for (let x = 0; x < w; x += 16) for (let y = 0; y < h; y += 16) { g.fillStyle = (x + y) / 16 % 2 ? '#111' : WHITE; g.fillRect(x, y, 16, 16); } });
   mesh(new THREE.PlaneGeometry(17.4, 0.96).rotateX(-Math.PI / 2).translate(0, 0.1, FINISH), new THREE.MeshStandardMaterial({ map: line }), false);

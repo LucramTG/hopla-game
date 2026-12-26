@@ -1,6 +1,7 @@
 import { Player, emptyInput, LIVES, HP } from './player.js';
 import { Avatar, PALETTE, LOOK_KEYS, cleanLook, cleanOutfit } from './avatar.js';
-import { Wallet, ITEMS, ESCAPE, stock, packWear, cleanWear } from './shop.js';
+import { Wallet, ITEMS, ESCAPE, packWear, cleanWear } from './shop.js';
+import { VAULT_ROOM, REWARD, inCorner, opens } from './vault.js';
 import { thumbnail } from './wear.js';
 import { buildScene, DENTS } from './scene.js';
 import { surface, startSlot, finishSlot, FINISH, MAPS, map, useMap, setRace, pickMap } from './world.js';
@@ -207,14 +208,29 @@ function card(item, label, cls, off, act) {
 }
 const wearCard = (i) => { const on = wallet.wear[i.slot] === i.id; return card(i, on ? 'Take off' : 'Wear', 'wear', false, () => { wallet.put(i.id, !on); dressed(); }); };
 function fillShop() {
-  const { items } = stock(Date.now()), owned = wallet.owned, focus = document.activeElement?.dataset?.id, box = document.activeElement?.closest?.('ul')?.id; stocked = items.map((i) => i.id).join(); purse();
+  const { items } = wallet.stock(Date.now()), owned = wallet.owned, focus = document.activeElement?.dataset?.id, box = document.activeElement?.closest?.('ul')?.id; stocked = items.map((i) => i.id).join(); purse(); $('refresh').hidden = !wallet.vip;
   $('stock').replaceChildren(...items.map((i) => (owned.includes(i.id) ? card(i, 'Owned', '', true, null) : card(i, wallet.coins < i.price ? `Need ${num(i.price)}` : `Buy for ${num(i.price)}`, '', wallet.coins < i.price, () => { if (wallet.buy(i.id, Date.now())) { sfx.coin(2); dressed(); } else fillShop(); }))));
   $('closet').replaceChildren(...(owned.length ? ITEMS.filter((i) => owned.includes(i.id)).map(wearCard) : [el('li', 'Nothing yet. Things you buy show up here.', 'none')]));
   if (focus) (box && $(box).querySelector(`[data-id="${focus}"]:not(:disabled)`) || $('closet').querySelector(`[data-id="${focus}"]`))?.focus();
 }
-function tickShop() { if (shop.hidden) return; const { items, left } = stock(Date.now()), s = Math.ceil(left / 1000); $('restock').textContent = `New accessories in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; if (items.map((i) => i.id).join() !== stocked) fillShop(); }
+function tickShop() { if (shop.hidden) return; const { items, left } = wallet.stock(Date.now()), s = Math.ceil(left / 1000); $('restock').textContent = `New accessories in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; if (items.map((i) => i.id).join() !== stocked) fillShop(); }
 function openShop() { release(); shop.hidden = false; fillShop(); tickShop(); $('shopClose').focus(); }
-function closeShop() { if (shop.hidden) return; shop.hidden = true; document.activeElement?.blur?.(); }
+function closeShop() { if (vault.open) vault.close(); if (shop.hidden) return; shop.hidden = true; document.activeElement?.blur?.(); }
+$('refresh').addEventListener('click', () => { if (wallet.refresh(Date.now())) { sfx.coin(1); fillShop(); } });
+// Det hemmelige hjørne. Vinduet åbner én gang, hver gang man går derhen.
+const vault = $('vault'); let cornered = false;
+function corner() {
+  const there = code === VAULT_ROOM && race.phase === 'lobby' && !secret && !me.out && inCorner(me.pos);
+  if (there && !cornered && shop.hidden) { if (wallet.vip) say('You already know the secret'); else { release(); $('word').value = ''; $('wordError').textContent = ''; vault.showModal(); } }
+  cornered = there;
+}
+$('vaultForm').addEventListener('submit', async (e) => {
+  e.preventDefault(); let ok = false; try { ok = await opens($('word').value); } catch { $('wordError').textContent = 'This browser cannot check the password.'; return; }
+  if (!vault.open) return;
+  if (!ok) { $('wordError').textContent = 'Wrong password.'; $('word').select(); return; }
+  vault.close(); if (wallet.redeem(REWARD)) { earn(REWARD); big('Secret unlocked', 2600); say('Endless shop refreshes'); cheer(1); confetti.fire(me.pos.x, me.pos.z); }
+});
+$('vaultClose').addEventListener('click', () => vault.close()); vault.addEventListener('close', () => { release(); document.activeElement?.blur?.(); });
 setInterval(tickShop, 500); purse();
 $('shopOpen').addEventListener('click', openShop); $('shopClose').addEventListener('click', closeShop);
 shop.addEventListener('click', (e) => { if (e.target === shop) closeShop(); });
@@ -312,7 +328,7 @@ const keys = new Set(), touch = { x: 0, y: 0, flip: 0, twist: 0, side: 0, tuck: 
 const isTyping = (e) => e.target instanceof HTMLInputElement;
 const press = () => { input.jumpAt = me.t; };
 addEventListener('keydown', (e) => {
-  if (!playing || !shop.hidden || isTyping(e) || e.metaKey || e.ctrlKey) return;
+  if (!playing || !shop.hidden || vault.open || isTyping(e) || e.metaKey || e.ctrlKey) return;
   if (/^(Space|Arrow)/.test(e.code)) e.preventDefault();
   if (e.repeat) return;
   keys.add(e.code);
@@ -372,14 +388,14 @@ LOOK_KEYS.forEach((k, i) => {
   $('looks').append(f);
 });
 $('name').value = name;
-const hash = () => location.hash.slice(1).toUpperCase().replace(/[^A-Z]/g, '').slice(0, 5);
+const hash = () => location.hash.slice(1).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
 if (hash().length === 5) { $('code').value = hash(); $('create').textContent = `Join course ${hash()}`; $('create').dataset.join = '1'; }
 $('form').addEventListener('submit', (e) => {
   e.preventDefault(); if (document.activeElement === $('code')) return $('join').click();
   play($('create').dataset.join ? hash() : Array.from(crypto.getRandomValues(new Uint32Array(5)), (n) => LETTERS[n % LETTERS.length]).join(''));
 });
 $('join').addEventListener('click', () => {
-  const c = $('code').value.toUpperCase().trim(); if (!/^[A-Z]{5}$/.test(c)) { $('menuError').textContent = 'The course code is 5 letters.'; return $('code').focus(); }
+  const c = $('code').value.toUpperCase().trim(); if (!/^[A-Z0-9]{5}$/.test(c)) { $('menuError').textContent = 'The course code is 5 letters or numbers.'; return $('code').focus(); }
   play(c);
 });
 function play(c) {
@@ -469,7 +485,7 @@ function frame(now) {
   camera(dt, now); view.creatures.update(flock.t, view.camera); setFireScale(view.renderer.domElement.height);
   if (playing) {
     if (now - sendT > 48) { sendT = now; net.sendState(secret ? secret.j : me.j); }
-    if (now - boardT > 200) { boardT = now; board(); }
+    if (now - boardT > 200) { boardT = now; board(); corner(); }
     const f = mine(); $('race').hidden = race.phase === 'lobby';
     $('clock').textContent = sec(f ? f.time : race.phase === 'race' ? now - race.t0 : 0);
     const tired = me.ride && me.rideMax < 99, bar = tired ? 1 - me.ride.t / me.rideMax : me.turbo / 4;
@@ -478,5 +494,5 @@ function frame(now) {
   if (secret?.chase) { grave.update(now / 1000, me.pos.z, secret.chase); view.render(me.pos.z, grave.scene); } else view.render(me.pos.z);
 }
 requestAnimationFrame(frame);
-setTimeout(async () => { try { await view.warm([confetti.mesh, fire.points]); for (const i of stock(Date.now()).items) picture(new Image(), i); } catch { /* spillet virker også uden forberedelse */ } }, 400);
+setTimeout(async () => { try { await view.warm([confetti.mesh, fire.points]); for (const i of wallet.stock(Date.now()).items) picture(new Image(), i); } catch { /* spillet virker også uden forberedelse */ } }, 400);
 if (location.hostname === 'localhost') window.__hopla = { me, net, race, remotes, input, step, frame, cam, view, keys, flock, streak, confetti, showTrick, wallet, avatar: () => avatar, endSecret, setCourse, get course() { return course; }, get secret() { return secret; }, get grave() { return grave; } };

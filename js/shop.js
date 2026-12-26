@@ -12,8 +12,9 @@ export const itemOf = (id) => ITEMS.find((i) => i.id === id);
 
 // Nye varer hvert 10. minut, ens for alle. Lige og ulige lagre trækkes fra hver sin halvdel, så alt altid er nyt.
 export const RESTOCK = 10 * 60 * 1000, SIZE = 6;
-export function stock(now) {
-  const n = Math.floor(now / RESTOCK), half = ITEMS.length / 2, deck = ITEMS.slice(n % 2 ? half : 0, n % 2 ? half * 2 : half);
+// turn er antallet af ekstra opdateringer; et ulige spring skifter halvdel, så de også giver helt nye varer
+export function stock(now, turn = 0) {
+  const n = Math.floor(now / RESTOCK) + turn * 100003, half = ITEMS.length / 2, deck = ITEMS.slice(n % 2 ? half : 0, n % 2 ? half * 2 : half);
   let seed = n | 0; const rnd = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
   for (let i = deck.length - 1; i > 0; i--) { const k = Math.floor(rnd() * (i + 1)); [deck[i], deck[k]] = [deck[k], deck[i]]; }
   return { items: deck.slice(0, SIZE).sort((a, b) => a.price - b.price), left: RESTOCK - (now % RESTOCK) };
@@ -33,10 +34,16 @@ export class Wallet {
   get wins() { return Math.max(0, Math.floor(Number(this.store.get('wins', 0))) || 0); }
   get owned() { const o = this.store.get('owned', []); return Array.isArray(o) ? o.filter(itemOf) : []; }
   get wear() { const w = this.store.get('wear', {}), mine = this.owned; return Object.fromEntries(SLOTS.map((s) => [s, itemOf(w?.[s])?.slot === s && mine.includes(w[s]) ? w[s] : null])); }
+  get vip() { return this.store.get('vip', false) === true; }
+  // Med kodeordet kan man skifte varerne ud, så tit man vil. Næste almindelige lager nulstiller det.
+  turn(now) { const r = this.store.get('turn', null); return this.vip && r?.at === Math.floor(now / RESTOCK) && Number.isInteger(r.n) && r.n > 0 ? r.n : 0; }
+  stock(now) { return stock(now, this.turn(now)); }
+  refresh(now) { if (!this.vip) return false; this.store.set('turn', { at: Math.floor(now / RESTOCK), n: this.turn(now) + 1 }); return true; }
+  redeem(n) { if (this.vip) return false; this.store.set('vip', true); this.earn(n); return true; }
   earn(n) { this.store.set('coins', this.coins + n); return n; }
   finish(place, players) { const n = prize(place, players, this.wins); if (players > 1 && place === 1) this.store.set('wins', this.wins + 1); return this.earn(n); }
   buy(id, now) {
-    const item = itemOf(id); if (!item || this.owned.includes(id) || this.coins < item.price || !stock(now).items.includes(item)) return false;
+    const item = itemOf(id); if (!item || this.owned.includes(id) || this.coins < item.price || !this.stock(now).items.includes(item)) return false;
     this.store.set('coins', this.coins - item.price); this.store.set('owned', [...this.owned, id]); this.put(id, true); return true;
   }
   put(id, on) { const item = itemOf(id); if (item && this.owned.includes(id)) this.store.set('wear', { ...this.wear, [item.slot]: on ? id : null }); }

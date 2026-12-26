@@ -72,13 +72,21 @@
 <section id="shop" role="dialog" aria-modal="true" aria-labelledby="shopTitle" hidden>
   <div>
     <header><h2 id="shopTitle">Shop</h2><p class="coins" id="purse"></p><button id="shopClose" aria-label="Close the shop">Close</button></header>
-    <p id="restock"></p>
+    <div class="fresh"><p id="restock"></p><button id="refresh" type="button" hidden>Refresh now</button></div>
     <ul id="stock"></ul>
     <h3>Your accessories</h3>
     <ul id="closet"></ul>
     <p class="hint">Win races to earn coins. The more you win, the more each win pays.</p>
   </div>
 </section>
+<dialog id="vault" aria-labelledby="vaultTitle">
+  <form id="vaultForm" autocomplete="off">
+    <h2 id="vaultTitle">Say the secret password</h2>
+    <input id="word" maxlength="40" aria-label="Secret password" spellcheck="false" autocapitalize="none" autocorrect="off" autofocus>
+    <p id="wordError" role="alert"></p>
+    <div><button class="pad" type="submit">Redeem</button><button id="vaultClose" type="button">Close</button></div>
+  </form>
+</dialog>
 <div id="dark" aria-live="assertive"><p></p></div>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="torn" x="-10%" y="-20%" width="120%" height="150%"><feTurbulence type="fractalNoise" baseFrequency="0.035 0.09" numOctaves="3" seed="4" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="11" xChannelSelector="R" yChannelSelector="G"/></filter></svg>
 <noscript>The game needs JavaScript.</noscript>
